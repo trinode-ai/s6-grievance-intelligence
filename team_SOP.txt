@@ -1,0 +1,27 @@
+Problem 6 (s6-grievance-intelligence) — Frontend & Backend Handoff 🚀
+
+Hey guys, I’ve finished the v2 ML pipeline (LightGBM + CatBoost GPU + PRISM — Complaint Macro-F1 0.4206 vs 0.2971 baseline; Office Macro-F1 0.7021; PRISM Safe Automation 23.8% at 95.4% accuracy) and pushed the repo with a starter Flask backend + UI. You two now own app/ (backend + frontend polish)!
+
+1. Quick Setup on Your Laptop (Zero Dataset Needed):
+
+powershell
+git clone https://github.com/trinode-ai/s6-grievance-intelligence.git
+cd s6-grievance-intelligence
+pip install flask duckdb
+python app/server.py
+
+Open http://127.0.0.1:5006. Since you don’t have the .parquet files locally, app/server.py automatically runs in synthetic mock mode so you can build the UI right away. When I git pull your changes on my laptop, it will automatically switch to the real predictions!
+
+2. What You Can Build & Polish in app/:
+• UI/UX: Upgrade app/templates/index.html (RBAC Officer login/role switcher for Call Center / Section Officer / Meter & Billing Group, search/filter by division/section, responsive layout).
+• High-Scoring Features (45/100 marks are Impact & Adoption!):
+  - PRISM Confidence Gate panel (>=95.4% safe auto-route vs human-review escalation)
+  - Emergency Priority & Outage Burst Cluster alerts (section >=5 tickets/hr)
+  - Officer Override & Feedback Loop (wire /api/override to persist in SQLite + show override count)
+  - OERC SoP Penalty Savings panel (₹50/hr restoration & ₹100/day meter penalties avoided; ₹30–40L/yr impact; ~₹0.20/1,000 tickets cost)
+  - "100% On-Prem · Zero Consumer PII Leaves Servers" badge
+• API Rule: Keep /api/kpis, /api/queue, and /api/override working with the same JSON keys. If you add new endpoints in server.py, follow the same if not has_real_data(): mock + DuckDB pattern.
+
+3. Strict Rules:
+• ⚠️ NEVER upload or commit .parquet, .csv, statement_*/, or local_outputs/ to GitHub (already blocked in .gitignore).
+• If you need the real .parquet files to test locally, ask me and I’ll share them directly via pendrive/Drive—never via GitHub.
