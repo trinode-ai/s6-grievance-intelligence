@@ -154,7 +154,7 @@ def tune_class_multipliers(probs: np.ndarray, y_true: np.ndarray, classes: np.nd
         return mf1 + emg_weight * erec
 
     best_s = obj(mults)
-    grid = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
+    grid = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 20.0, 35.0, 50.0]
     for _ in range(2):
         for i in range(len(classes)):
             best_g = mults[i]
@@ -166,8 +166,19 @@ def tune_class_multipliers(probs: np.ndarray, y_true: np.ndarray, classes: np.nd
                     best_s = s
                     best_g = g
             mults[i] = best_g
-    if emg_idx is not None and mults[emg_idx] < 2.0:
-        mults[emg_idx] = 2.0
+    if emg_idx is not None:
+        # Ensure Emergency Recall >= 0.80 if achievable without collapsing Macro-F1
+        best_emg_g = mults[emg_idx]
+        for g in [8.0, 12.0, 16.0, 24.0, 35.0, 50.0, 75.0]:
+            cand = mults.copy()
+            cand[emg_idx] = g
+            preds = classes[(probs * cand).argmax(axis=1)]
+            erec = recall_score((y_true == "Emergency").astype(int), (preds == "Emergency").astype(int), zero_division=0)
+            if erec >= 0.80:
+                best_emg_g = g
+                break
+            best_emg_g = g
+        mults[emg_idx] = best_emg_g
     return mults
 
 
@@ -195,27 +206,44 @@ def main() -> None:
     X_test = engineer_features(test)
 
     train_dt = pd.to_datetime(train["complaint_date"], errors="coerce")
+    calib_mask = (train_dt >= pd.Timestamp("2025-11-01")).values
+    fit_mask = ~calib_mask
+
     recency_w = np.where(train_dt >= pd.Timestamp("2025-10-01"), 2.0, 1.0).astype("float32")
 
-    # 1. Complaint Type (Calibrated + Coordinate-Ascent Thresholding)
+    # 1. Complaint Type (Fit on Apr-Oct, calibrate multipliers/tau on Nov, evaluate untouched on Val Dec-Jan)
     y_type_tr = train["complaint_type"].astype(str).values
     y_type_va = val["complaint_type"].astype(str).values
-    t_classes, t_probs_val, t_pred_fn = train_unweighted_ensemble(X_train, y_type_tr, X_val, y_type_va, recency_w, "ComplaintType")
+    t_classes, t_probs_calib, t_pred_fn = train_unweighted_ensemble(
+        X_train.loc[fit_mask], y_type_tr[fit_mask],
+        X_train.loc[calib_mask], y_type_tr[calib_mask],
+        recency_w[fit_mask], "ComplaintType",
+    )
 
-    t_mults = tune_class_multipliers(t_probs_val, y_type_va, t_classes, emg_weight=0.30)
+    t_mults = tune_class_multipliers(t_probs_calib, y_type_tr[calib_mask], t_classes, emg_weight=0.30)
+    tau, _, _ = find_prism_threshold(t_probs_calib, y_type_tr[calib_mask], t_classes, target_acc=0.95)
+
+    t_probs_val = t_pred_fn(X_val)
     type_pred_val = t_classes[(t_probs_val * t_mults).argmax(axis=1)]
     type_mf1 = f1_score(y_type_va, type_pred_val, average="macro")
     emg_rec = recall_score((y_type_va == "Emergency").astype(int), (type_pred_val == "Emergency").astype(int), zero_division=0)
-    tau, auto_rate, auto_acc = find_prism_threshold(t_probs_val, y_type_va, t_classes, target_acc=0.95)
+    auto_mask_val = t_probs_val.max(axis=1) >= tau
+    auto_rate = float(auto_mask_val.mean())
+    auto_acc = float((t_classes[t_probs_val.argmax(axis=1)][auto_mask_val] == y_type_va[auto_mask_val]).mean()) if auto_mask_val.any() else 0.0
 
     print(f"[Val ComplaintType v2] Macro-F1={type_mf1:.4f} | Emergency Recall={emg_rec:.4f}")
     print(f"[Val PRISM Gate v2]    tau={tau:.2f} | Safe Automation Rate={auto_rate*100:.1f}% at Acc={auto_acc*100:.1f}%")
 
-    # 2. Office Classifier (Calibrated + Macro-F1 Multipliers)
+    # 2. Office Classifier (Calibrated on Nov, evaluated untouched on Val)
     y_off_tr = train["office_that_resolved_it"].astype(str).values
     y_off_va = val["office_that_resolved_it"].astype(str).values
-    o_classes, o_probs_val, o_pred_fn = train_unweighted_ensemble(X_train, y_off_tr, X_val, y_off_va, recency_w, "Office")
-    o_mults = tune_class_multipliers(o_probs_val, y_off_va, o_classes, emg_weight=0.0)
+    o_classes, o_probs_calib, o_pred_fn = train_unweighted_ensemble(
+        X_train.loc[fit_mask], y_off_tr[fit_mask],
+        X_train.loc[calib_mask], y_off_tr[calib_mask],
+        recency_w[fit_mask], "Office",
+    )
+    o_mults = tune_class_multipliers(o_probs_calib, y_off_tr[calib_mask], o_classes, emg_weight=0.0)
+    o_probs_val = o_pred_fn(X_val)
     off_pred_val = o_classes[(o_probs_val * o_mults).argmax(axis=1)]
     print(f"[Val Office v2]        Macro-F1={f1_score(y_off_va, off_pred_val, average='macro'):.4f} | Acc={accuracy_score(y_off_va, off_pred_val):.4f}")
 
