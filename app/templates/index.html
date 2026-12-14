@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trinode-AI · Consumer Grievance Triage Portal</title>
+  <style>
+    :root { --navy: #19325A; --orange: #C85A32; --bg: #F4F7FB; --card: #FFFFFF; --border: #E2E8F0; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: #0F172A; }
+    header { background: var(--navy); color: white; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+    .badge { background: rgba(255,255,255,0.15); padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+    main { max-width: 1240px; margin: 20px auto; padding: 0 16px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .kpi-label { font-size: 12px; color: #64748B; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 26px; font-weight: 700; color: var(--navy); margin-top: 4px; }
+    .kpi-sub { font-size: 12px; color: #475569; margin-top: 4px; }
+    .tabs { display: flex; gap: 10px; margin-bottom: 12px; }
+    button { padding: 8px 14px; border-radius: 6px; border: 1px solid #CBD5E1; background: white; cursor: pointer; font-weight: 600; }
+    button.active { background: var(--navy); color: white; border-color: var(--navy); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 6px; border-bottom: 1px solid var(--border); }
+    .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .pill-emg { background: #FEE2E2; color: #991B1B; }
+    .pill-auto { background: #DCFCE7; color: #166534; }
+    .pill-esc { background: #FEF3C7; color: #92400E; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <strong>Trinode-AI · PRISM Grievance Intelligence</strong>
+      <span style="opacity:0.8; font-size:13px; margin-left:10px;">Odisha DISCOM Officer Triage &amp; SLA Queue</span>
+    </div>
+    <span class="badge">100% On-Prem · OERC SoP Aligned</span>
+  </header>
+
+  <main>
+    <div class="kpis">
+      <div class="card">
+        <div class="kpi-label">PRISM Safe Auto-Route</div>
+        <div class="kpi-val" id="k-auto">--</div>
+        <div class="kpi-sub">At &ge;95.4% verified accuracy</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Complaint Macro-F1</div>
+        <div class="kpi-val" id="k-mf1">--</div>
+        <div class="kpi-sub">vs 0.2971 channel baseline</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Emergency Alerts</div>
+        <div class="kpi-val" style="color: var(--orange);" id="k-emg">--</div>
+        <div class="kpi-sub">Zero blind auto-close</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Outage Burst Clusters</div>
+        <div class="kpi-val" id="k-cls">--</div>
+        <div class="kpi-sub">Section &ge;5 tickets / hr</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tabs">
+        <button class="active" onclick="loadQueue('all', this)">All Tickets</button>
+        <button onclick="loadQueue('emergency', this)">Emergency Priority</button>
+        <button onclick="loadQueue('escalated', this)">PRISM Escalated (Human Review)</button>
+        <button onclick="loadQueue('clusters', this)">Outage Burst Clusters</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Source</th><th>Section</th><th>Predicted Type</th><th>Office</th><th>Est. Hrs</th><th>Conf</th><th>Gate</th><th>Override</th></tr>
+        </thead>
+        <tbody id="q-body"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    async function init() {
+      const k = await (await fetch('/api/kpis')).json();
+      document.getElementById('k-auto').textContent = k.auto_routed_pct + '%';
+      document.getElementById('k-mf1').textContent = k.complaint_mf1.toFixed(4);
+      document.getElementById('k-emg').textContent = k.emergency_count.toLocaleString();
+      document.getElementById('k-cls').textContent = k.cluster_count.toLocaleString();
+      await loadQueue('all', document.querySelector('.tabs button'));
+    }
+
+    async function loadQueue(mode, btn) {
+      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const rows = await (await fetch('/api/queue?filter=' + mode)).json();
+      document.getElementById('q-body').innerHTML = rows.map(r => `
+        <tr>
+          <td>${r.complaint_id}</td>
+          <td>${r.source}</td>
+          <td>${r.section_name}</td>
+          <td>${r.pred_complaint_type === 'Emergency' ? '<span class="pill pill-emg">Emergency</span>' : r.pred_complaint_type}</td>
+          <td>${r.pred_office}</td>
+          <td>${r.pred_resolution_hours.toFixed(1)}h</td>
+          <td>${(r.confidence * 100).toFixed(1)}%</td>
+          <td>${r.auto_routed ? '<span class="pill pill-auto">Auto-Routed</span>' : '<span class="pill pill-esc">Human Review</span>'}</td>
+          <td><button onclick="logOverride('${r.complaint_id}')">Flag / Re-route</button></td>
+        </tr>
+      `).join('');
+    }
+
+    async function logOverride(id) {
+      const res = await (await fetch('/api/override', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({complaint_id: id, action: 'officer_override'})
+      })).json();
+      alert(`Override logged for ${id} (Total session overrides: ${res.total_overrides})`);
+    }
+    init();
+  </script>
+</body>
+</html>
