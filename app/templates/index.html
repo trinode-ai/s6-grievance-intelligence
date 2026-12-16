@@ -5,38 +5,109 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Trinode-AI · Consumer Grievance Triage Portal</title>
   <style>
-    :root { --navy: #19325A; --orange: #C85A32; --bg: #F4F7FB; --card: #FFFFFF; --border: #E2E8F0; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: #0F172A; }
-    header { background: var(--navy); color: white; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
-    .badge { background: rgba(255,255,255,0.15); padding: 4px 10px; border-radius: 999px; font-size: 12px; }
-    main { max-width: 1240px; margin: 20px auto; padding: 0 16px; }
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
-    .kpi-label { font-size: 12px; color: #64748B; text-transform: uppercase; letter-spacing: 0.04em; }
+    :root {
+      --navy: #19325A;
+      --navy-light: #24457A;
+      --orange: #C85A32;
+      --bg: #F4F7FB;
+      --card: #FFFFFF;
+      --border: #E2E8F0;
+      --text: #0F172A;
+      --muted: #64748B;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: var(--navy); color: white; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .badge { background: rgba(255,255,255,0.15); padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+    main { max-width: 1260px; margin: 20px auto; padding: 0 16px 40px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; box-shadow: 0 1px 2px rgba(15,23,42,0.03); }
+    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
     .kpi-val { font-size: 26px; font-weight: 700; color: var(--navy); margin-top: 4px; }
     .kpi-sub { font-size: 12px; color: #475569; margin-top: 4px; }
-    .tabs { display: flex; gap: 10px; margin-bottom: 12px; }
-    button { padding: 8px 14px; border-radius: 6px; border: 1px solid #CBD5E1; background: white; cursor: pointer; font-weight: 600; }
-    button.active { background: var(--navy); color: white; border-color: var(--navy); }
+
+    .intake-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; margin-bottom: 18px; }
+    @media (max-width: 920px) { .intake-grid { grid-template-columns: 1fr; } }
+
+    .section-title { margin: 0 0 6px; font-size: 16px; font-weight: 700; color: var(--navy); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .section-sub { margin: 0 0 14px; font-size: 13px; color: var(--muted); }
+
+    .presets { display: flex; gap: 6px; flex-wrap: wrap; }
+    .preset-btn { font-size: 11px; padding: 4px 9px; border-radius: 999px; border: 1px solid #CBD5E1; background: #F8FAFC; color: #334155; cursor: pointer; font-weight: 600; }
+    .preset-btn:hover { background: #E2E8F0; }
+
+    .form-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field.span-2 { grid-column: span 2; }
+    .field.span-3 { grid-column: span 3; }
+    @media (max-width: 640px) { .field.span-2, .field.span-3 { grid-column: span 1; } }
+
+    label { font-size: 11px; font-weight: 600; color: #475569; text-transform: uppercase; letter-spacing: 0.03em; }
+    input, select, textarea {
+      width: 100%; padding: 8px 10px; border: 1px solid #CBD5E1; border-radius: 6px;
+      font-size: 13px; font-family: inherit; background: #FFFFFF; color: var(--text);
+    }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 2px rgba(25,50,90,0.12); }
+
+    .submit-row { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
+    .btn-primary {
+      background: var(--navy); color: white; border: none; padding: 10px 18px;
+      border-radius: 6px; font-weight: 600; font-size: 13px; cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--navy-light); }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    .result-empty {
+      height: 100%; min-height: 240px; display: flex; flex-direction: column; justify-content: center;
+      align-items: center; text-align: center; color: var(--muted); border: 1px dashed #CBD5E1;
+      border-radius: 8px; padding: 20px; background: #F8FAFC;
+    }
+    .result-box { display: none; flex-direction: column; gap: 12px; }
+    .result-header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+    .result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .metric-box { background: #F8FAFC; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .metric-box .m-lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .metric-box .m-val { font-size: 16px; font-weight: 700; color: var(--navy); margin-top: 3px; }
+
+    details { margin-top: 4px; font-size: 12px; }
+    summary { cursor: pointer; font-weight: 600; color: var(--navy); }
+    .feat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 12px; margin-top: 8px; background: #F8FAFC; padding: 10px; border-radius: 6px; border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+    .tab-btn { padding: 8px 14px; border-radius: 6px; border: 1px solid #CBD5E1; background: white; cursor: pointer; font-weight: 600; font-size: 13px; }
+    .tab-btn.active { background: var(--navy); color: white; border-color: var(--navy); }
+    .action-btn { padding: 5px 10px; border-radius: 6px; border: 1px solid #CBD5E1; background: white; cursor: pointer; font-size: 12px; font-weight: 600; }
+    .action-btn:hover { background: #F1F5F9; }
+
+    .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 9px 6px; border-bottom: 1px solid var(--border); }
-    .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: #475569; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; display: inline-block; }
     .pill-emg { background: #FEE2E2; color: #991B1B; }
     .pill-auto { background: #DCFCE7; color: #166534; }
     .pill-esc { background: #FEF3C7; color: #92400E; }
+    .pill-new { background: #DBEAFE; color: #1E40AF; margin-left: 4px; }
   </style>
 </head>
 <body>
   <header>
     <div>
       <strong>Trinode-AI · PRISM Grievance Intelligence</strong>
-      <span style="opacity:0.8; font-size:13px; margin-left:10px;">Odisha DISCOM Officer Triage &amp; SLA Queue</span>
+      <span style="opacity:0.82; font-size:13px; margin-left:10px;">Odisha DISCOM Complaint Intake, Prediction &amp; SLA Queue</span>
     </div>
     <span class="badge">100% On-Prem · OERC SoP Aligned</span>
   </header>
 
   <main>
+    <!-- KPI Row -->
     <div class="kpis">
+      <div class="card">
+        <div class="kpi-label">Total Tickets</div>
+        <div class="kpi-val" id="k-total">--</div>
+        <div class="kpi-sub">Active &amp; historical queue</div>
+      </div>
       <div class="card">
         <div class="kpi-label">PRISM Safe Auto-Route</div>
         <div class="kpi-val" id="k-auto">--</div>
@@ -59,39 +130,271 @@
       </div>
     </div>
 
+    <!-- Complaint Input + Live Prediction -->
+    <div class="intake-grid">
+      <div class="card">
+        <div class="section-title">
+          <span>Log &amp; Predict New Complaint</span>
+          <div class="presets">
+            <button type="button" class="preset-btn" onclick="applyPreset('emergency')">Emergency Preset</button>
+            <button type="button" class="preset-btn" onclick="applyPreset('outage')">Area Outage Burst</button>
+            <button type="button" class="preset-btn" onclick="applyPreset('billing')">Billing Dispute</button>
+          </div>
+        </div>
+        <p class="section-sub">Enter complaint details to compute the 23 model features, predict type/office/SLA hours, and route through the PRISM gate.</p>
+
+        <form id="complaint-form" onsubmit="submitComplaint(event)">
+          <div class="form-grid">
+            <div class="field">
+              <label for="f-source">Source Channel</label>
+              <select id="f-source">
+                <option value="1912 Call">1912 Call</option>
+                <option value="WhatsApp">WhatsApp</option>
+                <option value="Web Portal">Web Portal</option>
+                <option value="Mobile App">Mobile App</option>
+                <option value="IVRS">IVRS</option>
+                <option value="Walk-in">Walk-in</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-category">Reported Category</label>
+              <select id="f-category">
+                <option value="No Power Supply">No Power Supply</option>
+                <option value="Voltage Fluctuation">Voltage Fluctuation</option>
+                <option value="Billing">Billing</option>
+                <option value="Meter">Meter</option>
+                <option value="Transformer">Transformer</option>
+                <option value="Safety / Hazard">Safety / Hazard</option>
+                <option value="New Connection">New Connection</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-segment">Segment</label>
+              <select id="f-segment">
+                <option value="Urban">Urban</option>
+                <option value="Rural">Rural</option>
+                <option value="Semi-Urban">Semi-Urban</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="f-circle">Circle</label>
+              <input id="f-circle" type="text" value="CIRCLE_CENTRAL" required />
+            </div>
+            <div class="field">
+              <label for="f-division">Division</label>
+              <input id="f-division" type="text" value="DIV_01" required />
+            </div>
+            <div class="field">
+              <label for="f-section">Section</label>
+              <input id="f-section" type="text" value="SEC_04" required />
+            </div>
+
+            <div class="field">
+              <label for="f-date">Complaint Date</label>
+              <input id="f-date" type="date" required />
+            </div>
+            <div class="field">
+              <label for="f-time">Complaint Time</label>
+              <input id="f-time" type="time" required />
+            </div>
+            <div class="field">
+              <label for="f-sec1h">Section 1h Volume</label>
+              <input id="f-sec1h" type="number" min="1" max="500" value="2" required />
+            </div>
+
+            <div class="field span-3">
+              <label for="f-desc">Complaint Description (Optional)</label>
+              <textarea id="f-desc" rows="2" placeholder="e.g., Frequent tripping since evening, or sparking near pole #42..."></textarea>
+            </div>
+          </div>
+
+          <div class="submit-row">
+            <button type="submit" class="btn-primary" id="submit-btn">Predict &amp; Route Complaint</button>
+            <span id="submit-status" style="font-size:12px; color:var(--muted);"></span>
+          </div>
+        </form>
+      </div>
+
+      <!-- Prediction Result Card -->
+      <div class="card">
+        <div class="section-title"><span>Live Model Prediction</span></div>
+        <p class="section-sub">Real-time output from the PRISM v2 triage pipeline.</p>
+
+        <div id="result-empty" class="result-empty">
+          <strong>No complaint submitted yet</strong>
+          <span style="font-size:12px; margin-top:6px;">Fill out the form or pick a preset to inspect the predicted type, office, SLA hours, and engineered features.</span>
+        </div>
+
+        <div id="result-box" class="result-box">
+          <div class="result-header">
+            <div>
+              <span style="font-size:11px; color:var(--muted); text-transform:uppercase;">Ticket ID</span><br/>
+              <strong id="r-id" style="font-size:15px;">--</strong>
+            </div>
+            <div id="r-gate"></div>
+          </div>
+
+          <div class="result-grid">
+            <div class="metric-box">
+              <div class="m-lbl">Predicted Type</div>
+              <div class="m-val" id="r-type">--</div>
+            </div>
+            <div class="metric-box">
+              <div class="m-lbl">Resolving Office</div>
+              <div class="m-val" id="r-office">--</div>
+            </div>
+            <div class="metric-box">
+              <div class="m-lbl">Est. Resolution Time</div>
+              <div class="m-val" id="r-hours">--</div>
+            </div>
+            <div class="metric-box">
+              <div class="m-lbl">Confidence / Cluster</div>
+              <div class="m-val" id="r-conf">--</div>
+            </div>
+          </div>
+
+          <details>
+            <summary>View Engineered Model Features (23)</summary>
+            <div class="feat-grid" id="r-features"></div>
+          </details>
+        </div>
+      </div>
+    </div>
+
+    <!-- Triage Queue -->
     <div class="card">
       <div class="tabs">
-        <button class="active" onclick="loadQueue('all', this)">All Tickets</button>
-        <button onclick="loadQueue('emergency', this)">Emergency Priority</button>
-        <button onclick="loadQueue('escalated', this)">PRISM Escalated (Human Review)</button>
-        <button onclick="loadQueue('clusters', this)">Outage Burst Clusters</button>
+        <button class="tab-btn active" onclick="loadQueue('all', this)">All Tickets</button>
+        <button class="tab-btn" onclick="loadQueue('emergency', this)">Emergency Priority</button>
+        <button class="tab-btn" onclick="loadQueue('escalated', this)">PRISM Escalated (Human Review)</button>
+        <button class="tab-btn" onclick="loadQueue('clusters', this)">Outage Burst Clusters</button>
       </div>
-      <table>
-        <thead>
-          <tr><th>ID</th><th>Source</th><th>Section</th><th>Predicted Type</th><th>Office</th><th>Est. Hrs</th><th>Conf</th><th>Gate</th><th>Override</th></tr>
-        </thead>
-        <tbody id="q-body"></tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Source</th><th>Section</th><th>Predicted Type</th><th>Office</th><th>Est. Hrs</th><th>Conf</th><th>Gate</th><th>Override</th></tr>
+          </thead>
+          <tbody id="q-body"></tbody>
+        </table>
+      </div>
     </div>
   </main>
 
   <script>
-    async function init() {
+    function setDefaultDateTime() {
+      const now = new Date();
+      document.getElementById('f-date').value = now.toISOString().slice(0, 10);
+      document.getElementById('f-time').value = now.toTimeString().slice(0, 5);
+    }
+
+    function applyPreset(kind) {
+      setDefaultDateTime();
+      if (kind === 'emergency') {
+        document.getElementById('f-source').value = '1912 Call';
+        document.getElementById('f-category').value = 'Safety / Hazard';
+        document.getElementById('f-segment').value = 'Urban';
+        document.getElementById('f-time').value = '23:15';
+        document.getElementById('f-sec1h').value = 3;
+        document.getElementById('f-desc').value = 'Live wire snapped and sparking on main road near transformer.';
+      } else if (kind === 'outage') {
+        document.getElementById('f-source').value = 'WhatsApp';
+        document.getElementById('f-category').value = 'No Power Supply';
+        document.getElementById('f-segment').value = 'Rural';
+        document.getElementById('f-time').value = '19:45';
+        document.getElementById('f-sec1h').value = 9;
+        document.getElementById('f-desc').value = 'Entire feeder out since 7:30 PM across multiple households.';
+      } else {
+        document.getElementById('f-source').value = 'Web Portal';
+        document.getElementById('f-category').value = 'Billing';
+        document.getElementById('f-segment').value = 'Urban';
+        document.getElementById('f-time').value = '11:20';
+        document.getElementById('f-sec1h').value = 1;
+        document.getElementById('f-desc').value = 'Incorrect meter reading reflected in monthly bill.';
+      }
+    }
+
+    async function refreshKPIs() {
       const k = await (await fetch('/api/kpis')).json();
+      document.getElementById('k-total').textContent = k.total_tickets.toLocaleString();
       document.getElementById('k-auto').textContent = k.auto_routed_pct + '%';
       document.getElementById('k-mf1').textContent = k.complaint_mf1.toFixed(4);
       document.getElementById('k-emg').textContent = k.emergency_count.toLocaleString();
       document.getElementById('k-cls').textContent = k.cluster_count.toLocaleString();
-      await loadQueue('all', document.querySelector('.tabs button'));
+    }
+
+    async function submitComplaint(e) {
+      e.preventDefault();
+      const btn = document.getElementById('submit-btn');
+      const status = document.getElementById('submit-status');
+      btn.disabled = true;
+      status.textContent = 'Running prediction...';
+
+      const payload = {
+        source: document.getElementById('f-source').value,
+        category: document.getElementById('f-category').value,
+        segment_rural_urban: document.getElementById('f-segment').value,
+        circle_name: document.getElementById('f-circle').value,
+        division_name: document.getElementById('f-division').value,
+        section_name: document.getElementById('f-section').value,
+        complaint_date: document.getElementById('f-date').value,
+        complaint_time: document.getElementById('f-time').value,
+        sec_1h_count: parseInt(document.getElementById('f-sec1h').value || '1', 10),
+        description: document.getElementById('f-desc').value
+      };
+
+      try {
+        const res = await fetch('/api/predict', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        renderPrediction(data);
+        await refreshKPIs();
+        const activeTab = document.querySelector('.tab-btn.active');
+        await loadQueue('all', document.querySelector('.tab-btn'));
+        status.textContent = `Logged ${data.complaint_id} to triage queue.`;
+      } catch (err) {
+        status.textContent = 'Error submitting complaint.';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderPrediction(d) {
+      document.getElementById('result-empty').style.display = 'none';
+      document.getElementById('result-box').style.display = 'flex';
+
+      document.getElementById('r-id').textContent = d.complaint_id;
+      document.getElementById('r-gate').innerHTML = d.auto_routed
+        ? '<span class="pill pill-auto">PRISM Auto-Routed</span>'
+        : '<span class="pill pill-esc">Human Review Required</span>';
+
+      document.getElementById('r-type').innerHTML = d.pred_complaint_type === 'Emergency'
+        ? '<span class="pill pill-emg">Emergency</span>'
+        : d.pred_complaint_type;
+      document.getElementById('r-office').textContent = d.pred_office;
+      document.getElementById('r-hours').textContent = d.pred_resolution_hours.toFixed(1) + ' hrs';
+      document.getElementById('r-conf').textContent =
+        (d.confidence * 100).toFixed(1) + '% · ' + (d.outage_cluster_flag ? 'Cluster Burst' : 'Normal');
+
+      const featHtml = Object.entries(d.engineered_features)
+        .map(([k, v]) => `<div><strong>${k}:</strong> ${v}</div>`)
+        .join('');
+      document.getElementById('r-features').innerHTML = featHtml;
     }
 
     async function loadQueue(mode, btn) {
-      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
       if (btn) btn.classList.add('active');
       const rows = await (await fetch('/api/queue?filter=' + mode)).json();
       document.getElementById('q-body').innerHTML = rows.map(r => `
         <tr>
-          <td>${r.complaint_id}</td>
+          <td>
+            ${r.complaint_id}
+            ${r.complaint_id.startsWith('NEW_') ? '<span class="pill pill-new">NEW</span>' : ''}
+          </td>
           <td>${r.source}</td>
           <td>${r.section_name}</td>
           <td>${r.pred_complaint_type === 'Emergency' ? '<span class="pill pill-emg">Emergency</span>' : r.pred_complaint_type}</td>
@@ -99,7 +402,7 @@
           <td>${r.pred_resolution_hours.toFixed(1)}h</td>
           <td>${(r.confidence * 100).toFixed(1)}%</td>
           <td>${r.auto_routed ? '<span class="pill pill-auto">Auto-Routed</span>' : '<span class="pill pill-esc">Human Review</span>'}</td>
-          <td><button onclick="logOverride('${r.complaint_id}')">Flag / Re-route</button></td>
+          <td><button class="action-btn" onclick="logOverride('${r.complaint_id}')">Flag / Re-route</button></td>
         </tr>
       `).join('');
     }
@@ -111,7 +414,10 @@
       })).json();
       alert(`Override logged for ${id} (Total session overrides: ${res.total_overrides})`);
     }
-    init();
+
+    setDefaultDateTime();
+    refreshKPIs();
+    loadQueue('all', document.querySelector('.tab-btn'));
   </script>
 </body>
 </html>

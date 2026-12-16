@@ -1,0 +1,8 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+/* Ensure Leaflet panes sit neatly below modal overlays */
+.leaflet-container {
+  font-family: inherit;
+  z-index: 10;
+}

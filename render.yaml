@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: ecms-grievance-portal
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-web.txt
+    startCommand: gunicorn --chdir app --bind 0.0.0.0:$PORT --workers 1 --threads 4 server:app
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: ECMS_SECRET_KEY
+        generateValue: true

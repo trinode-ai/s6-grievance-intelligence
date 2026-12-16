@@ -22,3 +22,11 @@ venv/
 .ipynb_checkpoints/
 .DS_Store
 Thumbs.db
+
+# App runtime DB, uploads & Node build caches
+*.db
+*.sqlite
+*.sqlite3
+app/instance/
+frontend/node_modules/
+

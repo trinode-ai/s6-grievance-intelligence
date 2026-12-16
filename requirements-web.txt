@@ -1,0 +1,5 @@
+# Lightweight web runtime dependencies for Render (keeps build fast & under 512 MB RAM)
+flask>=3.0.0
+gunicorn>=21.2.0
+numpy>=1.26.0
+scikit-learn>=1.4.0

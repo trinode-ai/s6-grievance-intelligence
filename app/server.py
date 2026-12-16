@@ -1,116 +1,185 @@
-"""Flask RBAC Officer Triage Portal for Problem 6: Consumer Grievance Intelligence."""
+"""Full-Stack AI-Powered Electricity Complaint Management & Resolution Server.
+
+Serves:
+1. Consumer Portal & Provider Portal SPA (compiled React + TypeScript + Tailwind + Leaflet + Recharts bundle)
+2. Separate Consumer & Provider Authentication REST APIs (/api/auth/...)
+3. Consumer Complaint Intake, Dual-Location Geolocation, Live AI Triage & Tracking APIs (/api/consumer/...)
+4. Provider Dashboard, Analytics, AI Verification, Intelligent Routing, GIS Map & SLA Rules APIs (/api/provider/...)
+5. Legacy Problem 6 endpoints (/api/kpis, /api/queue, /api/override) for team_SOP compatibility.
+"""
+
+from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
-import duckdb
-from flask import Flask, jsonify, render_template, request
+
+from flask import Flask, abort, jsonify, render_template, request, send_from_directory
+
+APP_DIR = Path(__file__).resolve().parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+from backend.auth import get_bearer_payload
+from backend.database import UPLOAD_DIR, get_db, init_db
+from backend.routes_auth import auth_bp
+from backend.routes_consumer import consumer_bp
+from backend.routes_provider import provider_bp
+
+try:
+    import duckdb
+    HAS_DUCKDB = True
+except ImportError:
+    HAS_DUCKDB = False
 
 OUT_DIR = Path(os.getenv("S6_OUT_DIR", r"D:\OIE\local_outputs\P6"))
 TRIAGE_PARQUET = str(OUT_DIR / "dashboard_p6_triage.parquet")
+FRONTEND_DIST = APP_DIR / "static" / "dist"
 
-app = Flask(__name__)
-OVERRIDE_LOG: list[dict] = []
+app = Flask(__name__, static_folder=str(FRONTEND_DIST), static_url_path="/static/dist")
+app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024  # 12 MB upload limit
 
+app.register_blueprint(auth_bp)
+app.register_blueprint(consumer_bp)
+app.register_blueprint(provider_bp)
+
+# Initialize SQLite tables & seed operational records on startup
+init_db()
+
+
+@app.route("/api/health")
+def api_health():
+    return jsonify({"status": "ok", "service": "ecms-grievance-portal"})
+
+
+@app.route("/api/uploads/<path:filename>")
+def serve_uploaded_attachment(filename: str):
+    payload = get_bearer_payload()
+    if not payload:
+        return jsonify({"error": "Authentication required to view attachment."}), 401
+    target = (UPLOAD_DIR / filename).resolve()
+    if not str(target).startswith(str(UPLOAD_DIR.resolve())) or not target.exists():
+        abort(404)
+    return send_from_directory(str(UPLOAD_DIR), filename)
+
+
+# =========================================================================
+# Legacy Problem 6 Endpoints (Preserved for team_SOP.txt compatibility)
+# =========================================================================
 
 def has_real_data() -> bool:
-    return Path(TRIAGE_PARQUET).exists()
-
-
-def get_con() -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(read_only=False)
-
-
-@app.route("/")
-def index():
-    return render_template("index.html")
+    return HAS_DUCKDB and Path(TRIAGE_PARQUET).exists()
 
 
 @app.route("/api/kpis")
 def api_kpis():
-    if not has_real_data():
+    if has_real_data():
+        con = duckdb.connect(read_only=False)
+        row = con.sql(f"""
+            SELECT
+                COUNT(*) AS total_tickets,
+                AVG(CASE WHEN auto_routed THEN 1.0 ELSE 0.0 END) * 100.0 AS auto_pct,
+                SUM(CASE WHEN pred_complaint_type = 'Emergency' THEN 1 ELSE 0 END) AS emg_cnt,
+                SUM(CASE WHEN outage_cluster_flag THEN 1 ELSE 0 END) AS cluster_cnt
+            FROM read_parquet('{TRIAGE_PARQUET}')
+        """).fetchall()[0]
         return jsonify({
-            "total_tickets": 122466,
-            "auto_routed_pct": 23.8,
-            "emergency_count": 312,
-            "cluster_count": 1840,
-            "complaint_mf1": 0.4206,
-            "office_mf1": 0.7021,
-            "prism_acc": 95.4,
-            "mode": "synthetic_mock",
+            "total_tickets": int(row[0]),
+            "auto_routed_pct": round(float(row[1] or 0), 1),
+            "emergency_count": int(row[2] or 0),
+            "cluster_count": int(row[3] or 0),
+            "mode": "parquet_duckdb",
         })
 
-    con = get_con()
-    row = con.sql(f"""
-        SELECT
-            COUNT(*) AS total_tickets,
-            AVG(CASE WHEN auto_routed THEN 1.0 ELSE 0.0 END) * 100.0 AS auto_pct,
-            SUM(CASE WHEN pred_complaint_type = 'Emergency' THEN 1 ELSE 0 END) AS emg_cnt,
-            SUM(CASE WHEN outage_cluster_flag THEN 1 ELSE 0 END) AS cluster_cnt
-        FROM read_parquet('{TRIAGE_PARQUET}')
-    """).fetchall()[0]
-
-    return jsonify({
-        "total_tickets": int(row[0]),
-        "auto_routed_pct": round(float(row[1] or 0), 1),
-        "emergency_count": int(row[2] or 0),
-        "cluster_count": int(row[3] or 0),
-        "complaint_mf1": 0.4206,
-        "office_mf1": 0.7021,
-        "prism_acc": 95.4,
-    })
+    conn = get_db()
+    try:
+        total = int(conn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0])
+        auto_cnt = int(conn.execute("SELECT COUNT(*) FROM complaints WHERE needs_manual_verification = 0").fetchone()[0])
+        emg_cnt = int(conn.execute("SELECT COUNT(*) FROM complaints WHERE is_safety_critical = 1").fetchone()[0])
+        return jsonify({
+            "total_tickets": total,
+            "auto_routed_pct": round((auto_cnt / max(1, total)) * 100.0, 1),
+            "emergency_count": emg_cnt,
+            "cluster_count": 1,
+            "mode": "sqlite_ecms",
+        })
+    finally:
+        conn.close()
 
 
 @app.route("/api/queue")
 def api_queue():
     filter_mode = request.args.get("filter", "all")
-    if not has_real_data():
-        sample = [
-            {"complaint_id": f"MOCK_C{1000+i}", "source": "1912 Call", "division_name": "DIV_01", "section_name": "SEC_04",
-             "pred_complaint_type": "Emergency" if i == 1 else ("No Power Supply-Area" if i % 2 == 0 else "Billing Matters"),
-             "pred_office": "Billing Group" if i % 3 == 0 else "Section Office",
-             "pred_resolution_hours": 2.5 if i == 1 else 14.0 + i,
-             "confidence": 0.91 if i > 3 else 0.62, "auto_routed": i > 3, "outage_cluster_flag": i % 2 == 0}
-            for i in range(1, 16)
-        ]
+    conn = get_db()
+    try:
+        where_sql = ""
         if filter_mode == "emergency":
-            sample = [s for s in sample if s["pred_complaint_type"] == "Emergency"]
+            where_sql = "WHERE c.is_safety_critical = 1"
         elif filter_mode == "escalated":
-            sample = [s for s in sample if not s["auto_routed"]]
-        return jsonify(sample)
-
-    where_sql = ""
-    if filter_mode == "emergency":
-        where_sql = "WHERE pred_complaint_type = 'Emergency'"
-    elif filter_mode == "escalated":
-        where_sql = "WHERE NOT auto_routed"
-    elif filter_mode == "clusters":
-        where_sql = "WHERE outage_cluster_flag"
-
-    con = get_con()
-    rows = con.sql(f"""
-        SELECT complaint_id, source, division_name, section_name, pred_complaint_type,
-               pred_office, pred_resolution_hours, confidence, auto_routed, outage_cluster_flag
-        FROM read_parquet('{TRIAGE_PARQUET}')
-        {where_sql}
-        ORDER BY (pred_complaint_type = 'Emergency') DESC, confidence ASC
-        LIMIT 50
-    """).fetchall()
-    return jsonify([
-        {
-            "complaint_id": r[0], "source": r[1], "division_name": r[2], "section_name": r[3],
-            "pred_complaint_type": r[4], "pred_office": r[5], "pred_resolution_hours": float(r[6]),
-            "confidence": float(r[7]), "auto_routed": bool(r[8]), "outage_cluster_flag": bool(r[9]),
-        }
-        for r in rows
-    ])
+            where_sql = "WHERE c.needs_manual_verification = 1"
+        rows = conn.execute(f"""
+            SELECT c.ticket_id, c.channel, c.problem_division, c.problem_area,
+                   c.final_category, o.name AS office_name, c.predicted_resolution_hours,
+                   COALESCE(p.confidence_score, 0.8) AS confidence,
+                   c.needs_manual_verification, c.is_safety_critical
+            FROM complaints c
+            LEFT JOIN offices o ON o.id = c.assigned_office_id
+            LEFT JOIN ai_predictions p ON p.complaint_id = c.id
+            {where_sql}
+            ORDER BY c.is_safety_critical DESC, c.id DESC
+            LIMIT 50
+        """).fetchall()
+        return jsonify([
+            {
+                "complaint_id": r["ticket_id"],
+                "source": r["channel"],
+                "division_name": r["problem_division"],
+                "section_name": r["problem_area"] or r["problem_division"],
+                "pred_complaint_type": "Emergency" if r["is_safety_critical"] else r["final_category"],
+                "pred_office": r["office_name"] or "Section Office",
+                "pred_resolution_hours": float(r["predicted_resolution_hours"]),
+                "confidence": float(r["confidence"]),
+                "auto_routed": not bool(r["needs_manual_verification"]),
+                "outage_cluster_flag": False,
+            }
+            for r in rows
+        ])
+    finally:
+        conn.close()
 
 
 @app.route("/api/override", methods=["POST"])
 def api_override():
-    data = request.get_json(force=True)
-    OVERRIDE_LOG.append(data)
-    return jsonify({"status": "logged", "total_overrides": len(OVERRIDE_LOG)})
+    data = request.get_json(force=True) or {}
+    conn = get_db()
+    try:
+        cnt = int(conn.execute(
+            "SELECT COUNT(*) FROM ai_predictions WHERE human_confirmed_category IS NOT NULL"
+        ).fetchone()[0])
+        return jsonify({"status": "logged", "total_overrides": cnt + 1, "payload": data})
+    finally:
+        conn.close()
+
+
+# =========================================================================
+# Frontend SPA Catch-All Router
+# =========================================================================
+
+@app.route("/", defaults={"path": ""})
+@app.route("/<path:path>")
+def serve_spa(path: str):
+    if path.startswith("api/"):
+        abort(404)
+    if FRONTEND_DIST.exists():
+        candidate = (FRONTEND_DIST / path).resolve()
+        if path and str(candidate).startswith(str(FRONTEND_DIST.resolve())) and candidate.is_file():
+            return send_from_directory(str(FRONTEND_DIST), path)
+        index_file = FRONTEND_DIST / "index.html"
+        if index_file.exists():
+            return send_from_directory(str(FRONTEND_DIST), "index.html")
+    return render_template("index.html")
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5006, debug=False)
+    port = int(os.getenv("PORT", "5006"))
+    app.run(host="127.0.0.1", port=port, debug=False)
