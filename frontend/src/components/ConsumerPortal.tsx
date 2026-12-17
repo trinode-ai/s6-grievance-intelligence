@@ -1,11 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Zap,
-  PlusCircle,
   LayoutDashboard,
-  Search,
+  FilePlus2,
+  ClipboardList,
+  SearchCheck,
+  History,
   Bell,
+  HelpCircle,
+  BookOpen,
+  User,
+  IdCard,
+  Settings,
   LogOut,
+  Menu,
+  X,
+  PanelLeftClose,
+  PanelLeftOpen,
   MapPin,
   Navigation,
   Clock,
@@ -17,7 +28,9 @@ import {
   FileText,
   Building2,
   ArrowRight,
-  RefreshCw,
+  ArrowLeft,
+  PhoneCall,
+  ChevronDown,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -26,33 +39,68 @@ import {
   REGULATORY_CATEGORIES,
   setConsumerToken,
 } from '../api';
+import { CountUp } from './CountUp';
 import { LocationPickerMap } from './LocationPickerMap';
 
 interface ConsumerPortalProps {
   consumer: any;
+  initialSection?: ConsumerSection;
   onLogout: () => void;
   onBackToGateway: () => void;
 }
 
-type ConsumerTab = 'dashboard' | 'register' | 'track';
+export type ConsumerSection =
+  | 'dashboard'
+  | 'register'
+  | 'my-complaints'
+  | 'track'
+  | 'history'
+  | 'notifications'
+  | 'help'
+  | 'faq'
+  | 'profile'
+  | 'consumer-details'
+  | 'settings';
 
 const QUICK_LANDMARKS = [
   { label: 'Saheed Nagar, Bhubaneswar', lat: 20.2906, lng: 85.8453, div: 'Bhubaneswar Central', area: 'Saheed Nagar', rural: 'Urban' },
   { label: 'Patia / Infocity, Bhubaneswar', lat: 20.3489, lng: 85.8165, div: 'Bhubaneswar Central', area: 'Patia', rural: 'Urban' },
-  { label: 'Badambadi / Link Road, Cuttack', lat: 20.4625, lng: 85.8830, div: 'Cuttack City', area: 'Badambadi', rural: 'Urban' },
-  { label: 'Begunia Feeder, Khordha Rural', lat: 20.1985, lng: 85.5420, div: 'Khordha Rural', area: 'Begunia', rural: 'Rural' },
+  { label: 'Badambadi / Link Road, Cuttack', lat: 20.4625, lng: 85.883, div: 'Cuttack City', area: 'Badambadi', rural: 'Urban' },
+  { label: 'Begunia Feeder, Khordha Rural', lat: 20.1985, lng: 85.542, div: 'Khordha Rural', area: 'Begunia', rural: 'Rural' },
   { label: 'Grand Road, Puri Coastal', lat: 19.8065, lng: 85.8265, div: 'Puri Coastal', area: 'Grand Road', rural: 'Urban' },
+];
+
+const FAQ_ITEMS = [
+  {
+    q: 'Can I report an electricity problem at a location different from where I am standing?',
+    a: 'Yes. In Step 2 of Register New Complaint, select "Yes — Report a problem at a different location". You can search for the locality, enter the address manually, or drop the Red Fault Pin directly on the map.',
+  },
+  {
+    q: 'What if I deny browser location permission?',
+    a: 'Complaint registration is never blocked. You can type the problem address manually, select your Service Division, or click on the interactive map to place the pin.',
+  },
+  {
+    q: 'How are fallen live wires or sparking electrical hazards handled?',
+    a: 'Any life-safety electrical hazard is automatically escalated to Critical Safety Priority for immediate department officer review and emergency crew dispatch. Always stay clear and also call 1912 if urgent.',
+  },
+  {
+    q: 'What is the difference between Estimated Resolution Time and Official Deadline?',
+    a: 'The Official Regulatory Deadline is the maximum response time mandated by electricity regulatory standards for that category, whereas the Estimated Resolution Time reflects expected completion based on current office workload and conditions.',
+  },
 ];
 
 export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
   consumer,
+  initialSection = 'dashboard',
   onLogout,
   onBackToGateway,
 }) => {
-  const [tab, setTab] = useState<ConsumerTab>('dashboard');
+  const [section, setSection] = useState<ConsumerSection>(initialSection);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   const [dashData, setDashData] = useState<any>(null);
   const [loadingDash, setLoadingDash] = useState(true);
-  const [showNotifs, setShowNotifs] = useState(false);
 
   // Tracking state
   const [selectedTicketId, setSelectedTicketId] = useState<string>('');
@@ -62,7 +110,8 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
   const [followupFile, setFollowupFile] = useState<File | null>(null);
   const [submittingFollowup, setSubmittingFollowup] = useState(false);
 
-  // Complaint Registration form state
+  // 3-Step Registration Wizard state
+  const [regStep, setRegStep] = useState<1 | 2 | 3>(1);
   const [nowClock, setNowClock] = useState<string>(new Date().toLocaleString('en-IN'));
   const [accId, setAccId] = useState(consumer?.consumer_account_id || '');
   const [mobile, setMobile] = useState(consumer?.mobile || '');
@@ -73,8 +122,6 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
   const [userSelectedCategory, setUserSelectedCategory] = useState('AUTO');
   const [description, setDescription] = useState('');
   const [attachment, setAttachment] = useState<File | null>(null);
-
-  // AI Live Preview state
   const [aiPreview, setAiPreview] = useState<any>(null);
 
   // Dual Location state
@@ -82,7 +129,6 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
   const [currLat, setCurrLat] = useState<number | null>(null);
   const [currLng, setCurrLng] = useState<number | null>(null);
   const [currAddress, setCurrAddress] = useState<string>('');
-
   const [isDifferentLocation, setIsDifferentLocation] = useState<boolean>(false);
   const [probLat, setProbLat] = useState<number>(20.2906);
   const [probLng, setProbLng] = useState<number>(85.8453);
@@ -90,7 +136,6 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
   const [probArea, setProbArea] = useState<string>('Saheed Nagar');
   const [probDivision, setProbDivision] = useState<string>('Bhubaneswar Central');
   const [segmentRuralUrban, setSegmentRuralUrban] = useState<string>('Urban');
-
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [searchingLoc, setSearchingLoc] = useState(false);
@@ -98,6 +143,12 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
   const [submittingComplaint, setSubmittingComplaint] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [submissionSuccess, setSubmissionSuccess] = useState<any>(null);
+
+  // FAQ & Settings UI state
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [smsAlerts, setSmsAlerts] = useState(true);
+  const [emailAlerts, setEmailAlerts] = useState(true);
+  const [mySearch, setMySearch] = useState('');
 
   const loadDashboard = useCallback(async () => {
     setLoadingDash(true);
@@ -118,15 +169,11 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
     loadDashboard();
   }, []);
 
-  // Live clock for registration screen
   useEffect(() => {
-    const t = setInterval(() => {
-      setNowClock(new Date().toLocaleString('en-IN'));
-    }, 1000);
+    const t = setInterval(() => setNowClock(new Date().toLocaleString('en-IN')), 1000);
     return () => clearInterval(t);
   }, []);
 
-  // Reverse geocode helper (Nominatim with graceful offline fallback)
   const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
     try {
       const res = await fetch(
@@ -138,12 +185,11 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
         if (j.display_name) return j.display_name;
       }
     } catch {
-      // Offline or blocked; fallback cleanly to coordinate string
+      // Fallback gracefully
     }
     return `Pinned Coordinates (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
   };
 
-  // Automatic Browser Geolocation Detection
   const detectCurrentLocation = useCallback(() => {
     if (!navigator.geolocation) {
       setGeoStatus('denied');
@@ -165,23 +211,19 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
           setProbAddress(readable);
         }
       },
-      () => {
-        setGeoStatus('denied');
-      },
+      () => setGeoStatus('denied'),
       { enableHighAccuracy: true, timeout: 8000 }
     );
   }, [isDifferentLocation]);
 
-  // Trigger automatic GPS detection when entering Register New Complaint
   useEffect(() => {
-    if (tab === 'register' && geoStatus === 'idle') {
+    if (section === 'register' && regStep === 2 && geoStatus === 'idle') {
       detectCurrentLocation();
     }
-  }, [tab, geoStatus, detectCurrentLocation]);
+  }, [section, regStep, geoStatus, detectCurrentLocation]);
 
-  // Live debounced AI preview as consumer types complaint description
   useEffect(() => {
-    if (tab !== 'register' || description.trim().length < 10) {
+    if (section !== 'register' || description.trim().length < 10) {
       setAiPreview(null);
       return;
     }
@@ -206,9 +248,8 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
       }
     }, 400);
     return () => clearTimeout(timer);
-  }, [description, userSelectedCategory, consumerCategory, tab]);
+  }, [description, userSelectedCategory, consumerCategory, section]);
 
-  // Load tracking detail when selectedTicketId changes on Track tab
   const loadTrackingDetail = useCallback(async (tId: string) => {
     if (!tId) return;
     setLoadingTrack(true);
@@ -223,10 +264,10 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
   }, []);
 
   useEffect(() => {
-    if (tab === 'track' && selectedTicketId) {
+    if (section === 'track' && selectedTicketId) {
       loadTrackingDetail(selectedTicketId);
     }
-  }, [tab, selectedTicketId, loadTrackingDetail]);
+  }, [section, selectedTicketId, loadTrackingDetail]);
 
   const handleMapPinChange = useCallback(async (lat: number, lng: number) => {
     setProbLat(lat);
@@ -259,7 +300,6 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
         setSearchResults(list);
       }
     } catch {
-      // Fallback: filter local landmarks
       const q = searchQuery.toLowerCase();
       setSearchResults(
         QUICK_LANDMARKS.filter((l) => l.label.toLowerCase().includes(q)).map((l) => ({
@@ -273,8 +313,7 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
     }
   };
 
-  const handleSubmitComplaint = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmitComplaint = async () => {
     setSubmitError('');
     setSubmittingComplaint(true);
     try {
@@ -295,9 +334,7 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
       fd.append('problem_area', probArea);
       fd.append('problem_division', probDivision);
       fd.append('segment_rural_urban', segmentRuralUrban);
-      if (attachment) {
-        fd.append('attachment', attachment);
-      }
+      if (attachment) fd.append('attachment', attachment);
 
       const res = await apiFetch(
         '/api/consumer/complaints',
@@ -307,6 +344,7 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
       setSubmissionSuccess(res);
       setDescription('');
       setAttachment(null);
+      setRegStep(1);
       await loadDashboard();
     } catch (err: any) {
       setSubmitError(err.message);
@@ -339,1116 +377,1114 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
     }
   };
 
-  const unreadCount =
-    dashData?.notifications?.filter((n: any) => !n.is_read).length || 0;
+  const unreadCount = dashData?.notifications?.filter((n: any) => !n.is_read).length || 0;
 
-  const markNotifsRead = async () => {
-    setShowNotifs(!showNotifs);
-    if (unreadCount > 0) {
-      await apiFetch('/api/consumer/notifications/read', { method: 'POST' }, 'consumer');
-      loadDashboard();
+  const openSection = (next: ConsumerSection) => {
+    setSection(next);
+    setMobileMenuOpen(false);
+    setSubmissionSuccess(null);
+    if (next === 'notifications' && unreadCount > 0) {
+      apiFetch('/api/consumer/notifications/read', { method: 'POST' }, 'consumer').then(loadDashboard);
     }
   };
 
-  const tokenQuery = getConsumerToken() ? `?token=${encodeURIComponent(getConsumerToken()!)}` : '';
+  const tokenQuery = getConsumerToken()
+    ? `?token=${encodeURIComponent(getConsumerToken()!)}`
+    : '';
+
+  const navGroups = [
+    {
+      label: 'Main',
+      items: [
+        { id: 'dashboard' as ConsumerSection, label: 'Dashboard', icon: LayoutDashboard },
+        { id: 'register' as ConsumerSection, label: 'Register New Complaint', icon: FilePlus2 },
+        { id: 'my-complaints' as ConsumerSection, label: 'My Complaints', icon: ClipboardList },
+        { id: 'track' as ConsumerSection, label: 'Track Complaint', icon: SearchCheck },
+      ],
+    },
+    {
+      label: 'Services',
+      items: [
+        { id: 'history' as ConsumerSection, label: 'Complaint History', icon: History },
+        { id: 'notifications' as ConsumerSection, label: 'Notifications', icon: Bell, badge: unreadCount },
+        { id: 'help' as ConsumerSection, label: 'Help and Support', icon: HelpCircle },
+        { id: 'faq' as ConsumerSection, label: 'FAQs', icon: BookOpen },
+      ],
+    },
+    {
+      label: 'Account',
+      items: [
+        { id: 'profile' as ConsumerSection, label: 'My Profile', icon: User },
+        { id: 'consumer-details' as ConsumerSection, label: 'Consumer Details', icon: IdCard },
+        { id: 'settings' as ConsumerSection, label: 'Settings', icon: Settings },
+      ],
+    },
+  ];
+
+  const allComplaints = dashData?.complaints || [];
+  const filteredMyComplaints = allComplaints.filter((c: any) => {
+    if (!mySearch.trim()) return true;
+    const s = mySearch.toLowerCase();
+    return (
+      c.ticket_id?.toLowerCase().includes(s) ||
+      c.final_category?.toLowerCase().includes(s) ||
+      c.problem_address?.toLowerCase().includes(s)
+    );
+  });
+
+  const renderSidebarContent = () => (
+    <div className="flex flex-col h-full bg-[#174C3C] text-[#F8F5ED]">
+      {/* Brand */}
+      <div className="px-4 h-16 flex items-center justify-between border-b border-white/10">
+        <button
+          onClick={onBackToGateway}
+          className="flex items-center gap-2.5 text-left cursor-pointer overflow-hidden"
+        >
+          <div className="w-8 h-8 rounded-xl bg-[#D6AD60]/20 border border-[#D6AD60]/40 text-[#D6AD60] flex items-center justify-center shrink-0">
+            <Zap className="w-4 h-4" />
+          </div>
+          {!sidebarCollapsed && (
+            <div className="truncate">
+              <span className="font-serif-editorial font-bold text-base block leading-tight">
+                Vidyut Seva
+              </span>
+              <span className="text-[10px] text-[#DCE8DA]/75 uppercase tracking-wider">
+                Consumer Portal
+              </span>
+            </div>
+          )}
+        </button>
+        <button
+          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+          className="hidden lg:flex p-1.5 rounded-lg text-[#DCE8DA]/80 hover:bg-white/10 cursor-pointer"
+          title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+        >
+          {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
+      </div>
+
+      {/* Navigation Groups */}
+      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {navGroups.map((group) => (
+          <div key={group.label}>
+            {!sidebarCollapsed && (
+              <div className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#DCE8DA]/55">
+                {group.label}
+              </div>
+            )}
+            <div className="space-y-1">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => openSection(item.id)}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                      active
+                        ? 'bg-[#F8F5ED] text-[#174C3C] shadow-xs'
+                        : 'text-[#DCE8DA]/85 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {!sidebarCollapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+                    {!sidebarCollapsed && item.badge ? (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#C96F50] text-white text-[10px] font-bold">
+                        {item.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Logout */}
+      <div className="p-3 border-t border-white/10">
+        <button
+          onClick={() => {
+            setConsumerToken(null);
+            onLogout();
+          }}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-[#DCE8DA]/80 hover:bg-[#783D4B] hover:text-white transition cursor-pointer"
+        >
+          <LogOut className="w-4 h-4 shrink-0" />
+          {!sidebarCollapsed && <span>Logout</span>}
+        </button>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Consumer Portal Top Navigation */}
-      <header className="bg-blue-900 text-white shadow-sm sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap justify-between items-center gap-3">
+    <div className="min-h-screen bg-[#F8F5ED] text-[#242824] flex">
+      {/* Desktop Collapsible Left Sidebar */}
+      <aside
+        className={`hidden lg:block shrink-0 transition-all duration-300 sticky top-0 h-screen ${
+          sidebarCollapsed ? 'w-18' : 'w-64'
+        }`}
+      >
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="w-64 h-full shadow-2xl">{renderSidebarContent()}</div>
+          <div
+            className="flex-1 bg-[#242824]/50 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Clean Minimal Top Bar */}
+        <header className="h-16 bg-[#F8F5ED]/95 backdrop-blur-sm border-b border-[#EFE9DC] px-4 sm:px-8 flex items-center justify-between sticky top-0 z-20">
           <div className="flex items-center gap-3">
             <button
-              onClick={onBackToGateway}
-              className="w-9 h-9 rounded-lg bg-blue-800 hover:bg-blue-700 flex items-center justify-center cursor-pointer"
-              title="Portal Gateway"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-xl bg-[#EFE9DC] text-[#174C3C] cursor-pointer"
             >
-              <Zap className="w-5 h-5 text-amber-300" />
+              <Menu className="w-5 h-5" />
             </button>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-base">Consumer Service Portal</span>
-                <span className="text-[11px] bg-blue-800 px-2 py-0.5 rounded-full text-blue-200 font-mono">
-                  {consumer?.consumer_account_id}
-                </span>
-              </div>
-              <p className="text-xs text-blue-200">
-                Welcome, {consumer?.name}
-              </p>
+            <div className="text-xs text-[#242824]/60">
+              <span className="font-semibold text-[#174C3C]">{consumer?.name}</span> ·{' '}
+              <span className="font-mono">{consumer?.consumer_account_id}</span>
             </div>
           </div>
 
-          <nav className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-2.5">
             <button
-              onClick={() => { setTab('dashboard'); setSubmissionSuccess(null); }}
-              className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                tab === 'dashboard' ? 'bg-white text-blue-900' : 'text-blue-100 hover:bg-blue-800'
-              }`}
+              onClick={() => openSection('notifications')}
+              className="relative p-2 rounded-xl bg-[#EFE9DC] hover:bg-[#DCE8DA] text-[#174C3C] transition cursor-pointer"
+              title="Notifications"
             >
-              <LayoutDashboard className="w-4 h-4" />
-              <span>Dashboard</span>
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#C96F50] text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadCount}
+                </span>
+              )}
             </button>
-            <button
-              onClick={() => { setTab('register'); setSubmissionSuccess(null); }}
-              className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                tab === 'register' ? 'bg-amber-400 text-slate-950' : 'bg-blue-700 text-white hover:bg-blue-600'
-              }`}
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>Register Complaint</span>
-            </button>
-            <button
-              onClick={() => { setTab('track'); setSubmissionSuccess(null); }}
-              className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                tab === 'track' ? 'bg-white text-blue-900' : 'text-blue-100 hover:bg-blue-800'
-              }`}
-            >
-              <Search className="w-4 h-4" />
-              <span>Track Complaints</span>
-            </button>
-
-            {/* Notifications Bell */}
-            <div className="relative ml-1">
+            {section !== 'register' && (
               <button
-                onClick={markNotifsRead}
-                className="p-2 rounded-lg hover:bg-blue-800 relative cursor-pointer"
-                title="Notifications"
+                onClick={() => openSection('register')}
+                className="px-3.5 py-2 rounded-xl bg-[#174C3C] hover:bg-[#10382C] text-[#F8F5ED] text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
               >
-                <Bell className="w-4 h-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold flex items-center justify-center">
-                    {unreadCount}
-                  </span>
-                )}
+                <FilePlus2 className="w-3.5 h-3.5 text-[#D6AD60]" />
+                <span className="hidden sm:inline">Register Complaint</span>
               </button>
-              {showNotifs && (
-                <div className="absolute right-0 mt-2 w-80 bg-white text-slate-900 rounded-xl shadow-xl border border-slate-200 p-3 z-50">
-                  <div className="font-bold text-xs uppercase text-slate-500 pb-2 border-b border-slate-100">
-                    Your Complaint Notifications
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-8 py-7 animate-fade-up">
+          {/* ========================================================= */}
+          {/* 1. CLEAN CONSUMER DASHBOARD                               */}
+          {/* ========================================================= */}
+          {section === 'dashboard' && (
+            <div className="space-y-7">
+              <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 sm:p-8 flex flex-wrap justify-between items-center gap-5 shadow-xs">
+                <div>
+                  <span className="text-xs uppercase tracking-[0.14em] font-bold text-[#239B75]">
+                    Consumer Overview
+                  </span>
+                  <h1 className="heading-editorial text-3xl sm:text-4xl text-[#174C3C] mt-1">
+                    Welcome back, {consumer?.name}
+                  </h1>
+                  <p className="text-sm text-[#242824]/70 mt-1">
+                    Need help with your electricity supply? Register a complaint or check recent updates below.
+                  </p>
+                </div>
+                <button
+                  onClick={() => openSection('register')}
+                  className="px-6 py-3.5 rounded-xl bg-[#174C3C] hover:bg-[#10382C] text-[#F8F5ED] font-semibold text-sm inline-flex items-center gap-2 shadow-md hover:-translate-y-0.5 transition cursor-pointer"
+                >
+                  <FilePlus2 className="w-5 h-5 text-[#D6AD60]" />
+                  <span>Register New Complaint</span>
+                </button>
+              </div>
+
+              {/* Compact 3-Card Summary */}
+              <div className="grid sm:grid-cols-3 gap-4">
+                <div className="bg-white rounded-2xl border border-[#EFE9DC] p-5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#242824]/55">
+                    Total Complaints
                   </div>
-                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-                    {dashData?.notifications?.length ? (
-                      dashData.notifications.map((n: any) => (
-                        <div key={n.id} className="py-2 text-xs">
-                          <div className="font-bold text-slate-800">{n.title}</div>
-                          <div className="text-slate-600 mt-0.5">{n.message}</div>
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            {formatDateTime(n.created_at)}
-                          </div>
-                        </div>
-                      ))
+                  <div className="text-3xl font-extrabold text-[#174C3C] mt-1.5">
+                    {loadingDash ? '…' : <CountUp value={dashData?.stats?.total_submitted ?? 0} />}
+                  </div>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#D6AD60]/50 p-5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#C96F50]">
+                    Pending / In Progress
+                  </div>
+                  <div className="text-3xl font-extrabold text-[#C96F50] mt-1.5">
+                    {loadingDash ? (
+                      '…'
                     ) : (
-                      <div className="py-4 text-xs text-slate-400 text-center">
-                        No notifications yet.
-                      </div>
+                      <CountUp
+                        value={
+                          (dashData?.stats?.pending_count ?? 0) +
+                          (dashData?.stats?.processing_count ?? 0)
+                        }
+                      />
                     )}
                   </div>
                 </div>
-              )}
-            </div>
+                <div className="bg-[#DCE8DA]/60 rounded-2xl border border-[#239B75]/30 p-5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#174C3C]">
+                    Resolved Complaints
+                  </div>
+                  <div className="text-3xl font-extrabold text-[#239B75] mt-1.5">
+                    {loadingDash ? '…' : <CountUp value={dashData?.stats?.resolved_count ?? 0} />}
+                  </div>
+                </div>
+              </div>
 
-            <button
-              onClick={() => { setConsumerToken(null); onLogout(); }}
-              className="p-2 rounded-lg text-blue-200 hover:bg-blue-800 hover:text-white cursor-pointer"
-              title="Sign Out"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </nav>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
-        {/* ========================================================= */}
-        {/* VIEW A: CONSUMER DASHBOARD                                */}
-        {/* ========================================================= */}
-        {tab === 'dashboard' && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-wrap justify-between items-center gap-4 shadow-sm">
-              <div>
-                <h1 className="text-2xl font-bold text-slate-900">
-                  Hello, {consumer?.name}
-                </h1>
-                <p className="text-sm text-slate-600 mt-0.5">
-                  Connection ID: <strong className="font-mono">{consumer?.consumer_account_id}</strong> · Category:{' '}
-                  <strong>{consumer?.default_consumer_category}</strong>
-                </p>
-              </div>
-              <button
-                onClick={() => setTab('register')}
-                className="px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm inline-flex items-center gap-2 shadow-sm transition cursor-pointer"
-              >
-                <PlusCircle className="w-5 h-5" />
-                <span>Register New Complaint</span>
-              </button>
-            </div>
-
-            {/* 4 KPI Summary Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white rounded-xl border border-slate-200 p-5">
-                <div className="text-xs font-semibold uppercase text-slate-500">
-                  Total Submitted
-                </div>
-                <div className="text-3xl font-extrabold text-slate-900 mt-1">
-                  {loadingDash ? '…' : dashData?.stats?.total_submitted ?? 0}
-                </div>
-                <div className="text-xs text-slate-500 mt-1">All registered tickets</div>
-              </div>
-              <div className="bg-white rounded-xl border border-amber-200 p-5">
-                <div className="text-xs font-semibold uppercase text-amber-700">
-                  Pending Action
-                </div>
-                <div className="text-3xl font-extrabold text-amber-600 mt-1">
-                  {loadingDash ? '…' : dashData?.stats?.pending_count ?? 0}
-                </div>
-                <div className="text-xs text-slate-500 mt-1">Awaiting field investigation</div>
-              </div>
-              <div className="bg-white rounded-xl border border-blue-200 p-5">
-                <div className="text-xs font-semibold uppercase text-blue-700">
-                  Being Processed
-                </div>
-                <div className="text-3xl font-extrabold text-blue-700 mt-1">
-                  {loadingDash ? '…' : dashData?.stats?.processing_count ?? 0}
-                </div>
-                <div className="text-xs text-slate-500 mt-1">Under investigation / crew dispatched</div>
-              </div>
-              <div className="bg-white rounded-xl border border-emerald-200 p-5">
-                <div className="text-xs font-semibold uppercase text-emerald-700">
-                  Resolved
-                </div>
-                <div className="text-3xl font-extrabold text-emerald-600 mt-1">
-                  {loadingDash ? '…' : dashData?.stats?.resolved_count ?? 0}
-                </div>
-                <div className="text-xs text-slate-500 mt-1">Completed &amp; verified</div>
-              </div>
-            </div>
-
-            {/* My Complaints & Recent Updates */}
-            <div className="grid lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5">
+              {/* Recent Updates */}
+              <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6">
                 <div className="flex justify-between items-center mb-4">
-                  <h2 className="text-base font-bold text-slate-900">
-                    Your Registered Complaints
+                  <h2 className="heading-editorial text-xl text-[#174C3C]">
+                    Recent Complaint Updates
                   </h2>
                   <button
-                    onClick={loadDashboard}
-                    className="text-xs text-blue-700 font-semibold inline-flex items-center gap-1 hover:underline cursor-pointer"
+                    onClick={() => openSection('my-complaints')}
+                    className="text-xs font-semibold text-[#174C3C] hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" /> Refresh
+                    View all complaints <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                {!dashData?.complaints?.length ? (
-                  <div className="py-10 text-center text-sm text-slate-500">
-                    You have not submitted any complaints yet.
-                  </div>
+                {!dashData?.recent_updates?.length ? (
+                  <p className="text-sm text-[#242824]/60 py-6 text-center">
+                    No complaint updates yet. Click “Register New Complaint” above whenever you need assistance.
+                  </p>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 uppercase">
-                          <th className="py-2.5 pr-3">Ticket ID</th>
-                          <th className="py-2.5 pr-3">Category</th>
-                          <th className="py-2.5 pr-3">Problem Location</th>
-                          <th className="py-2.5 pr-3">Status</th>
-                          <th className="py-2.5">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {dashData.complaints.map((c: any) => (
-                          <tr key={c.ticket_id} className="hover:bg-slate-50">
-                            <td className="py-3 pr-3 font-mono font-bold text-slate-900">
-                              {c.ticket_id}
-                              {c.is_safety_critical ? (
-                                <span className="ml-1.5 px-1.5 py-0.5 text-[10px] rounded bg-red-100 text-red-800 font-sans font-bold">
-                                  SAFETY
-                                </span>
-                              ) : null}
-                            </td>
-                            <td className="py-3 pr-3 font-medium text-slate-800">
-                              {c.final_category}
-                            </td>
-                            <td className="py-3 pr-3 text-slate-600 max-w-[200px] truncate">
-                              {c.problem_address}
-                            </td>
-                            <td className="py-3 pr-3">
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                  c.current_status === 'Resolved'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-blue-50 text-blue-800'
-                                }`}
-                              >
-                                {c.current_status}
-                              </span>
-                            </td>
-                            <td className="py-3">
-                              <button
-                                onClick={() => {
-                                  setSelectedTicketId(c.ticket_id);
-                                  setTab('track');
-                                }}
-                                className="text-blue-700 font-bold hover:underline inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                Track <ArrowRight className="w-3 h-3" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              {/* Recent Updates Feed */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                <h2 className="text-base font-bold text-slate-900 mb-4">
-                  Recent Activity Updates
-                </h2>
-                <div className="space-y-3 max-h-96 overflow-y-auto">
-                  {dashData?.recent_updates?.length ? (
-                    dashData.recent_updates.map((u: any) => (
+                  <div className="divide-y divide-[#EFE9DC]">
+                    {dashData.recent_updates.slice(0, 5).map((u: any) => (
                       <div
                         key={u.id}
                         onClick={() => {
                           setSelectedTicketId(u.ticket_id);
-                          setTab('track');
+                          openSection('track');
                         }}
-                        className="p-3 rounded-xl bg-slate-50 hover:bg-blue-50/50 border border-slate-200/80 cursor-pointer transition"
+                        className="py-3.5 flex flex-wrap justify-between items-start gap-3 hover:bg-[#F8F5ED] px-3 -mx-3 rounded-xl cursor-pointer transition"
                       >
-                        <div className="flex justify-between items-center text-[11px] mb-1">
-                          <span className="font-mono font-bold text-blue-800">
-                            {u.ticket_id}
-                          </span>
-                          <span className="text-slate-400">
-                            {formatDateTime(u.created_at)}
-                          </span>
-                        </div>
-                        <div className="text-xs font-bold text-slate-800">
-                          {u.action_title}
-                        </div>
-                        {u.remarks && (
-                          <div className="text-xs text-slate-600 mt-0.5 line-clamp-2">
-                            {u.remarks}
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-xs text-slate-400">No recent updates.</p>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ========================================================= */}
-        {/* VIEW B: REGISTER NEW COMPLAINT                            */}
-        {/* ========================================================= */}
-        {tab === 'register' && (
-          <div className="max-w-5xl mx-auto">
-            {submissionSuccess ? (
-              <div className="bg-white rounded-2xl border-2 border-emerald-300 shadow-md p-7 space-y-5">
-                <div className="flex items-start gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                    <CheckCircle2 className="w-7 h-7" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                      Complaint Registered Successfully
-                    </span>
-                    <h2 className="text-2xl font-extrabold text-slate-900">
-                      Ticket ID: {submissionSuccess.ticket_id}
-                    </h2>
-                    <p className="text-sm text-slate-600 mt-0.5">
-                      Your complaint has been logged, classified, and routed to the responsible department queue.
-                    </p>
-                  </div>
-                </div>
-
-                {submissionSuccess.is_safety_critical && (
-                  <div className="p-4 rounded-xl bg-red-50 border border-red-300 text-red-900 text-xs flex items-start gap-2.5">
-                    <ShieldAlert className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong className="block font-bold text-sm">
-                        CRITICAL ELECTRICAL SAFETY ESCALATION ACTIVE
-                      </strong>
-                      Your report indicates a life-safety hazard ({submissionSuccess.safety_hazards?.join(', ')}). It has been escalated to top emergency priority for immediate human officer &amp; field crew response. Please stay clear of fallen wires or sparking equipment.
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="text-[11px] uppercase font-semibold text-slate-500">
-                      Classified Category
-                    </div>
-                    <div className="text-sm font-bold text-slate-900 mt-1">
-                      {submissionSuccess.final_category}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1">
-                      Priority: <strong>{submissionSuccess.priority}</strong>
-                    </div>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="text-[11px] uppercase font-semibold text-slate-500">
-                      Assigned Electricity Office
-                    </div>
-                    <div className="text-sm font-bold text-slate-900 mt-1">
-                      {submissionSuccess.assigned_office?.name || 'Division Triage Desk'}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1">
-                      Status: <strong>{submissionSuccess.current_status}</strong>
-                    </div>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
-                    <div className="text-[11px] uppercase font-semibold text-blue-700">
-                      Estimated Resolution Time
-                    </div>
-                    <div className="text-lg font-extrabold text-blue-900 mt-1">
-                      ~{submissionSuccess.predicted_resolution_hours} hours
-                    </div>
-                    <div className="text-[11px] text-blue-800 mt-0.5">
-                      By {formatDateTime(submissionSuccess.predicted_resolution_at)}
-                    </div>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200">
-                    <div className="text-[11px] uppercase font-semibold text-amber-800">
-                      Official Regulatory Deadline
-                    </div>
-                    <div className="text-lg font-extrabold text-amber-950 mt-1">
-                      {submissionSuccess.official_sla_hours} hours (Max SLA)
-                    </div>
-                    <div className="text-[11px] text-amber-900 mt-0.5">
-                      Due {formatDateTime(submissionSuccess.official_deadline_at)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-200">
-                  <strong>Estimate Transparency Note:</strong> {submissionSuccess.estimate_basis}. Routing basis: {submissionSuccess.routing_reason}
-                </div>
-
-                <div className="flex flex-wrap gap-3 pt-2">
-                  <button
-                    onClick={() => {
-                      setSelectedTicketId(submissionSuccess.ticket_id);
-                      setSubmissionSuccess(null);
-                      setTab('track');
-                    }}
-                    className="px-5 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <span>Track Complaint Progress</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => setSubmissionSuccess(null)}
-                    className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-100 cursor-pointer"
-                  >
-                    Register Another Complaint
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form
-                onSubmit={handleSubmitComplaint}
-                className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-7"
-              >
-                <div className="flex flex-wrap justify-between items-start gap-3 pb-4 border-b border-slate-200">
-                  <div>
-                    <h1 className="text-xl font-extrabold text-slate-900">
-                      Register New Electricity Complaint
-                    </h1>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Date, time, and location are captured automatically. You may also report an electrical problem at a different address or pin it on the map.
-                    </p>
-                  </div>
-                  <div className="px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-mono text-slate-700 inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-blue-700" />
-                    <span>Auto-Timestamp: {nowClock}</span>
-                  </div>
-                </div>
-
-                {submitError && (
-                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold">
-                    {submitError}
-                  </div>
-                )}
-
-                {/* 1. Consumer Information */}
-                <section>
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-blue-900 mb-3">
-                    1. Consumer Account Information
-                  </h2>
-                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Consumer Name
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        value={consumer?.name || ''}
-                        className="w-full px-3 py-2 text-sm bg-slate-100 border border-slate-200 rounded-lg text-slate-700"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Consumer / Connection ID
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={accId}
-                        onChange={(e) => setAccId(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Registered Mobile
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        value={mobile}
-                        onChange={(e) => setMobile(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Email Address
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                  </div>
-                </section>
-
-                {/* 2. Complaint Details & Live AI Classification */}
-                <section className="pt-2 border-t border-slate-100">
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-blue-900 mb-3">
-                    2. Complaint Details &amp; AI Classification
-                  </h2>
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Detailed Complaint Description *
-                      </label>
-                      <textarea
-                        rows={4}
-                        required
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
-                        placeholder="Describe the electricity issue clearly (e.g., No power supply in our lane since 6 PM after transformer sound, or wrong provisional reading in monthly bill, or fallen wire sparking on road)..."
-                        className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                    </div>
-
-                    {/* Live AI Classification & Safety Risk Preview Banner */}
-                    {aiPreview && (
-                      <div
-                        className={`p-3.5 rounded-xl border text-xs ${
-                          aiPreview.is_safety_critical
-                            ? 'bg-red-50 border-red-300 text-red-950'
-                            : 'bg-blue-50/70 border-blue-200 text-slate-800'
-                        }`}
-                      >
-                        <div className="flex flex-wrap justify-between items-center gap-2">
-                          <div className="inline-flex items-center gap-1.5 font-bold">
-                            {aiPreview.is_safety_critical ? (
-                              <ShieldAlert className="w-4 h-4 text-red-600" />
-                            ) : (
-                              <Sparkles className="w-4 h-4 text-blue-700" />
-                            )}
-                            <span>
-                              AI Suggested Category: {aiPreview.predicted_category} (
-                              {(aiPreview.confidence_score * 100).toFixed(0)}% confidence)
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-[#174C3C]">
+                              {u.ticket_id}
+                            </span>
+                            <span className="text-xs font-semibold text-[#242824]">
+                              {u.action_title}
                             </span>
                           </div>
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
-                              aiPreview.is_safety_critical
-                                ? 'bg-red-600 text-white'
-                                : 'bg-blue-800 text-white'
-                            }`}
-                          >
-                            System Priority: {aiPreview.determined_priority}
-                          </span>
+                          {u.remarks && (
+                            <p className="text-xs text-[#242824]/65 mt-0.5 line-clamp-1">
+                              {u.remarks}
+                            </p>
+                          )}
                         </div>
-                        {aiPreview.is_safety_critical && (
-                          <p className="mt-1.5 font-semibold text-red-800">
-                            Life-Safety Hazard Detected ({aiPreview.safety_hazards?.join(', ')}) — Will be escalated immediately to emergency priority!
-                          </p>
-                        )}
+                        <span className="text-[11px] text-[#242824]/50 whitespace-nowrap">
+                          {formatDateTime(u.created_at)}
+                        </span>
                       </div>
-                    )}
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
-                    <div className="grid sm:grid-cols-3 gap-4">
+          {/* ========================================================= */}
+          {/* 2. DISTRACTION-FREE 3-STEP COMPLAINT REGISTRATION         */}
+          {/* ========================================================= */}
+          {section === 'register' && (
+            <div className="max-w-3xl mx-auto">
+              {submissionSuccess ? (
+                <div className="bg-white rounded-3xl border-2 border-[#239B75]/40 shadow-sm p-7 space-y-5 animate-fade-up">
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-[#DCE8DA] text-[#174C3C] flex items-center justify-center shrink-0">
+                      <CheckCircle2 className="w-7 h-7 text-[#239B75]" />
+                    </div>
+                    <div>
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#239B75]">
+                        Complaint Registered Successfully
+                      </span>
+                      <h2 className="heading-editorial text-3xl text-[#174C3C]">
+                        Ticket {submissionSuccess.ticket_id}
+                      </h2>
+                      <p className="text-sm text-[#242824]/70 mt-0.5">
+                        Your complaint has been logged and assigned to the responsible electricity office.
+                      </p>
+                    </div>
+                  </div>
+
+                  {submissionSuccess.is_safety_critical && (
+                    <div className="p-4 rounded-2xl bg-[#783D4B] text-[#F8F5ED] text-xs flex items-start gap-3">
+                      <ShieldAlert className="w-5 h-5 text-[#D6AD60] shrink-0 mt-0.5" />
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Complaint Category
+                        <strong className="block font-bold text-sm text-[#D6AD60]">
+                          Critical Safety Escalation Active
+                        </strong>
+                        Hazards detected: {submissionSuccess.safety_hazards?.join(', ')}. Escalated immediately for emergency dispatch. Keep a safe distance.
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                    <div className="p-4 rounded-2xl bg-[#F8F5ED] border border-[#EFE9DC]">
+                      <div className="uppercase text-[10px] font-bold text-[#242824]/55">
+                        Assigned Office &amp; Category
+                      </div>
+                      <div className="font-bold text-sm text-[#174C3C] mt-1">
+                        {submissionSuccess.assigned_office?.name || 'Division Triage Desk'}
+                      </div>
+                      <div className="text-[#242824]/70 mt-0.5">
+                        {submissionSuccess.final_category} · Priority: <strong>{submissionSuccess.priority}</strong>
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-2xl bg-[#DCE8DA]/50 border border-[#239B75]/30">
+                      <div className="uppercase text-[10px] font-bold text-[#174C3C]">
+                        Estimated vs. Official SLA Deadline
+                      </div>
+                      <div className="font-bold text-sm text-[#174C3C] mt-1">
+                        Est. ~{submissionSuccess.predicted_resolution_hours}h (by {formatDateTime(submissionSuccess.predicted_resolution_at)})
+                      </div>
+                      <div className="text-[#242824]/75 mt-0.5">
+                        Official Regulatory Deadline: <strong>{submissionSuccess.official_sla_hours}h</strong> ({formatDateTime(submissionSuccess.official_deadline_at)})
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3 pt-2">
+                    <button
+                      onClick={() => {
+                        setSelectedTicketId(submissionSuccess.ticket_id);
+                        openSection('track');
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-[#174C3C] hover:bg-[#10382C] text-[#F8F5ED] font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <span>Track This Complaint</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setSubmissionSuccess(null)}
+                      className="px-4 py-2.5 rounded-xl bg-[#EFE9DC] text-[#174C3C] font-semibold text-sm hover:bg-[#DCE8DA] cursor-pointer"
+                    >
+                      Register Another Complaint
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-white rounded-3xl border border-[#EFE9DC] shadow-sm p-6 sm:p-8 space-y-6">
+                  <div>
+                    <h1 className="heading-editorial text-3xl text-[#174C3C]">
+                      Register a Complaint
+                    </h1>
+                    <p className="text-xs text-[#242824]/65 mt-1">
+                      Complete the three steps below. Date, time, and location are detected automatically.
+                    </p>
+                  </div>
+
+                  {/* 3-Step Progress Indicator */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { num: 1, title: 'Complaint Details' },
+                      { num: 2, title: 'Problem Location' },
+                      { num: 3, title: 'Review & Submit' },
+                    ].map((s) => (
+                      <button
+                        key={s.num}
+                        type="button"
+                        onClick={() => {
+                          if (s.num < regStep) setRegStep(s.num as 1 | 2 | 3);
+                        }}
+                        className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                          regStep === s.num
+                            ? 'bg-[#174C3C] text-[#F8F5ED] border-[#174C3C]'
+                            : regStep > s.num
+                            ? 'bg-[#DCE8DA] text-[#174C3C] border-[#239B75]/30'
+                            : 'bg-[#F8F5ED] text-[#242824]/50 border-[#EFE9DC]'
+                        }`}
+                      >
+                        <div className="text-[10px] uppercase font-bold opacity-75">Step {s.num}</div>
+                        <div className="text-xs font-bold mt-0.5 truncate">{s.title}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {submitError && (
+                    <div className="p-3.5 rounded-xl bg-[#783D4B]/10 border border-[#783D4B]/30 text-[#783D4B] text-xs font-semibold">
+                      {submitError}
+                    </div>
+                  )}
+
+                  {/* STEP 1: COMPLAINT DETAILS */}
+                  {regStep === 1 && (
+                    <div className="space-y-5 animate-fade-up">
+                      <div className="p-3.5 rounded-2xl bg-[#F8F5ED] border border-[#EFE9DC] grid sm:grid-cols-3 gap-3 text-xs">
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-[#242824]/55 mb-1">
+                            Consumer ID
+                          </label>
+                          <input
+                            type="text"
+                            value={accId}
+                            onChange={(e) => setAccId(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white border border-[#EFE9DC] rounded-lg font-mono font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-[#242824]/55 mb-1">
+                            Mobile Number
+                          </label>
+                          <input
+                            type="tel"
+                            value={mobile}
+                            onChange={(e) => setMobile(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white border border-[#EFE9DC] rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-[#242824]/55 mb-1">
+                            Email Address
+                          </label>
+                          <input
+                            type="email"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white border border-[#EFE9DC] rounded-lg"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-[#174C3C] uppercase mb-1.5">
+                          Describe the Electricity Problem *
                         </label>
-                        <select
-                          value={userSelectedCategory}
-                          onChange={(e) => setUserSelectedCategory(e.target.value)}
-                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                        <textarea
+                          rows={4}
+                          value={description}
+                          onChange={(e) => setDescription(e.target.value)}
+                          placeholder="Explain what happened, when it started, and any visible fault (e.g., no power in street, low voltage, faulty meter, or sparking wire)..."
+                          className="w-full px-4 py-3 text-sm bg-[#F8F5ED] border border-[#EFE9DC] rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#174C3C]"
+                        />
+                      </div>
+
+                      {aiPreview && (
+                        <div
+                          className={`p-3.5 rounded-2xl border text-xs ${
+                            aiPreview.is_safety_critical
+                              ? 'bg-[#783D4B] text-[#F8F5ED] border-[#783D4B]'
+                              : 'bg-[#DCE8DA]/60 text-[#174C3C] border-[#239B75]/30'
+                          }`}
                         >
-                          <option value="AUTO">
-                            ✨ AI Automatic Classification (Recommended)
-                          </option>
-                          {REGULATORY_CATEGORIES.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
+                          <div className="flex flex-wrap justify-between items-center gap-2 font-bold">
+                            <span className="inline-flex items-center gap-1.5">
+                              {aiPreview.is_safety_critical ? (
+                                <ShieldAlert className="w-4 h-4 text-[#D6AD60]" />
+                              ) : (
+                                <Sparkles className="w-4 h-4 text-[#239B75]" />
+                              )}
+                              <span>
+                                Suggested Category: {aiPreview.predicted_category} (
+                                {(aiPreview.confidence_score * 100).toFixed(0)}%)
+                              </span>
+                            </span>
+                            <span className="px-2.5 py-0.5 rounded-full bg-white/20 text-[11px]">
+                              Priority: {aiPreview.determined_priority}
+                            </span>
+                          </div>
+                          {aiPreview.is_safety_critical && (
+                            <p className="mt-1 text-[#D6AD60] font-semibold">
+                              Safety Hazard Detected ({aiPreview.safety_hazards?.join(', ')}) — Will be escalated immediately.
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="grid sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold text-[#174C3C] uppercase mb-1.5">
+                            Complaint Category
+                          </label>
+                          <select
+                            value={userSelectedCategory}
+                            onChange={(e) => setUserSelectedCategory(e.target.value)}
+                            className="w-full px-3.5 py-2.5 text-sm bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                          >
+                            <option value="AUTO">✨ Automatic AI Classification (Recommended)</option>
+                            {REGULATORY_CATEGORIES.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-[#174C3C] uppercase mb-1.5">
+                            Consumer Category
+                          </label>
+                          <select
+                            value={consumerCategory}
+                            onChange={(e) => setConsumerCategory(e.target.value)}
+                            className="w-full px-3.5 py-2.5 text-sm bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                          >
+                            <option value="Domestic">Domestic</option>
+                            <option value="Commercial">Commercial</option>
+                            <option value="Industrial">Industrial</option>
+                            <option value="Agricultural">Agricultural</option>
+                            <option value="Institutional / Essential Services">
+                              Institutional / Essential Services
                             </option>
-                          ))}
-                        </select>
+                          </select>
+                        </div>
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Consumer Category
-                        </label>
-                        <select
-                          value={consumerCategory}
-                          onChange={(e) => setConsumerCategory(e.target.value)}
-                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                        >
-                          <option value="Domestic">Domestic</option>
-                          <option value="Commercial">Commercial</option>
-                          <option value="Industrial">Industrial</option>
-                          <option value="Agricultural">Agricultural</option>
-                          <option value="Institutional / Essential Services">
-                            Institutional / Essential Services
-                          </option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Supporting Photo / Bill Copy (Optional)
+                        <label className="block text-xs font-bold text-[#174C3C] uppercase mb-1.5">
+                          Attach Photo or Bill Copy (Optional)
                         </label>
                         <input
                           type="file"
                           accept=".png,.jpg,.jpeg,.webp,.pdf"
                           onChange={(e) => setAttachment(e.target.files?.[0] || null)}
-                          className="w-full text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-slate-100 file:text-slate-700 file:font-semibold"
+                          className="w-full text-xs file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:bg-[#EFE9DC] file:text-[#174C3C] file:font-semibold"
                         />
                       </div>
-                    </div>
-                  </div>
-                </section>
 
-                {/* 3. Automatic Geolocation & Dual-Location Selection */}
-                <section className="pt-2 border-t border-slate-100 space-y-4">
-                  <div className="flex flex-wrap justify-between items-center gap-2">
-                    <div>
-                      <h2 className="text-sm font-bold uppercase tracking-wider text-blue-900">
-                        3. Location Detection &amp; Exact Problem Location
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        Field technicians are dispatched to the <strong>Actual Problem Location</strong>, even if you are reporting from elsewhere.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={detectCurrentLocation}
-                      className="px-3 py-1.5 rounded-lg border border-blue-300 bg-blue-50 text-blue-800 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-blue-100 cursor-pointer"
-                    >
-                      <Navigation className="w-3.5 h-3.5" />
-                      <span>
-                        {geoStatus === 'detecting'
-                          ? 'Detecting GPS...'
-                          : 'Detect My Current GPS Location'}
-                      </span>
-                    </button>
-                  </div>
-
-                  {geoStatus === 'denied' && (
-                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span>
-                        Browser geolocation permission was not granted or unavailable. You can still submit seamlessly by entering the address manually or pinning the location on the map below.
-                      </span>
+                      <div className="flex justify-end pt-3 border-t border-[#EFE9DC]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (description.trim().length < 8) {
+                              setSubmitError('Please describe the electricity problem (at least 8 characters).');
+                              return;
+                            }
+                            setSubmitError('');
+                            setRegStep(2);
+                          }}
+                          className="px-6 py-3 rounded-xl bg-[#174C3C] hover:bg-[#10382C] text-[#F8F5ED] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <span>Continue to Problem Location</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   )}
 
-                  {/* Explicit Dual-Location Question */}
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="text-sm font-bold text-slate-900 mb-2.5">
-                      Is the complaint location different from your current location?
-                    </div>
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleDifferentLocation(false)}
-                        className={`p-3 rounded-xl border text-left text-xs transition cursor-pointer ${
-                          !isDifferentLocation
-                            ? 'bg-blue-50 border-blue-600 ring-1 ring-blue-600'
-                            : 'bg-white border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="font-bold text-slate-900">
-                          No — The problem is at my current location
-                        </div>
-                        <div className="text-slate-600 mt-0.5">
-                          Use my detected/edited current location as the fault address.
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleToggleDifferentLocation(true)}
-                        className={`p-3 rounded-xl border text-left text-xs transition cursor-pointer ${
-                          isDifferentLocation
-                            ? 'bg-amber-50 border-amber-600 ring-1 ring-amber-600'
-                            : 'bg-white border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="font-bold text-slate-900">
-                          Yes — Report a problem at a different location
-                        </div>
-                        <div className="text-slate-600 mt-0.5">
-                          Search, enter a separate address, or drop a pin where the electrical fault exists.
-                        </div>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Side-by-Side Distinction Cards */}
-                  <div className="grid md:grid-cols-2 gap-4">
-                    {/* Card 1: Consumer's Current Physical Location */}
-                    <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/40 text-xs">
-                      <div className="flex items-center gap-1.5 font-bold text-blue-900 mb-1">
-                        <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
-                        <span>Your Current Physical Location (Reporter)</span>
-                      </div>
-                      {currLat !== null && currLng !== null ? (
-                        <>
-                          <p className="text-slate-700 line-clamp-2">{currAddress}</p>
-                          <p className="font-mono text-[11px] text-slate-500 mt-1">
-                            GPS: {currLat.toFixed(5)}, {currLng.toFixed(5)}
-                          </p>
-                        </>
-                      ) : (
-                        <p className="text-slate-500 italic">
-                          GPS not active (manual fault entry enabled).
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Card 2: Actual Electricity Problem Location */}
-                    <div className="p-3.5 rounded-xl border-2 border-red-300 bg-red-50/40 text-xs">
-                      <div className="flex items-center justify-between font-bold text-red-900 mb-1">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" />
-                          <span>Actual Electricity Problem Location (Dispatched)</span>
+                  {/* STEP 2: PROBLEM LOCATION */}
+                  {regStep === 2 && (
+                    <div className="space-y-4 animate-fade-up">
+                      <div className="flex flex-wrap justify-between items-center gap-2">
+                        <span className="text-xs text-[#242824]/70">
+                          Pin where the electricity fault exists—even if you are reporting from another place.
                         </span>
-                        {isDifferentLocation && (
-                          <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px]">
-                            REMOTE REPORT
+                        <button
+                          type="button"
+                          onClick={detectCurrentLocation}
+                          className="px-3 py-1.5 rounded-xl bg-[#DCE8DA] text-[#174C3C] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#239B75] hover:text-white transition cursor-pointer"
+                        >
+                          <Navigation className="w-3.5 h-3.5" />
+                          <span>
+                            {geoStatus === 'detecting' ? 'Detecting GPS...' : 'Detect My Location'}
                           </span>
-                        )}
+                        </button>
                       </div>
-                      <p className="text-slate-800 font-medium line-clamp-2">
-                        {probAddress || 'Enter address or click on the map below'}
-                      </p>
-                      <p className="font-mono text-[11px] text-slate-600 mt-1">
-                        Fault Pin: {probLat.toFixed(5)}, {probLng.toFixed(5)} · {probDivision}
-                      </p>
-                    </div>
-                  </div>
 
-                  {/* Alternative / Search Location Bar & Quick Landmarks */}
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleSearchLocation();
-                          }
-                        }}
-                        placeholder="Search street, locality, landmark, or village to move the Fault Pin..."
-                        className="flex-1 min-w-[220px] px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSearchLocation}
-                        disabled={searchingLoc}
-                        className="px-4 py-2 rounded-lg bg-slate-800 text-white text-xs font-bold hover:bg-slate-700 cursor-pointer"
-                      >
-                        {searchingLoc ? 'Searching...' : 'Search Map'}
-                      </button>
-                    </div>
+                      {geoStatus === 'denied' && (
+                        <div className="p-3 rounded-xl bg-[#EFE9DC] border border-[#D6AD60] text-xs flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 text-[#C96F50] shrink-0" />
+                          <span>
+                            Location permission unavailable. Enter the problem address manually or click on the map below.
+                          </span>
+                        </div>
+                      )}
 
-                    {searchResults.length > 0 && (
-                      <div className="bg-white border border-slate-300 rounded-xl divide-y divide-slate-100 shadow-sm max-h-40 overflow-y-auto text-xs">
-                        {searchResults.map((item, idx) => (
+                      <div className="p-4 rounded-2xl bg-[#F8F5ED] border border-[#EFE9DC]">
+                        <div className="text-xs font-bold text-[#174C3C] mb-2">
+                          Is the complaint location different from your current location?
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-2.5">
                           <button
-                            key={idx}
+                            type="button"
+                            onClick={() => handleToggleDifferentLocation(false)}
+                            className={`p-3 rounded-xl border text-left text-xs cursor-pointer transition ${
+                              !isDifferentLocation
+                                ? 'bg-[#DCE8DA] border-[#174C3C] font-semibold'
+                                : 'bg-white border-[#EFE9DC]'
+                            }`}
+                          >
+                            No — Same as my current location
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleDifferentLocation(true)}
+                            className={`p-3 rounded-xl border text-left text-xs cursor-pointer transition ${
+                              isDifferentLocation
+                                ? 'bg-[#EFE9DC] border-[#C96F50] font-semibold'
+                                : 'bg-white border-[#EFE9DC]'
+                            }`}
+                          >
+                            Yes — Report a different problem location
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Search & Quick Landmarks */}
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSearchLocation();
+                            }
+                          }}
+                          placeholder="Search locality, street, or landmark..."
+                          className="flex-1 min-w-[200px] px-3.5 py-2 text-sm bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSearchLocation}
+                          disabled={searchingLoc}
+                          className="px-4 py-2 rounded-xl bg-[#242824] text-[#F8F5ED] text-xs font-bold cursor-pointer"
+                        >
+                          {searchingLoc ? 'Searching...' : 'Search'}
+                        </button>
+                      </div>
+
+                      {searchResults.length > 0 && (
+                        <div className="bg-white border border-[#EFE9DC] rounded-xl divide-y divide-[#EFE9DC] max-h-36 overflow-y-auto text-xs">
+                          {searchResults.map((item, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => {
+                                setProbLat(Number(parseFloat(item.lat).toFixed(6)));
+                                setProbLng(Number(parseFloat(item.lon).toFixed(6)));
+                                setProbAddress(item.display_name);
+                                setSearchResults([]);
+                              }}
+                              className="w-full text-left px-3 py-2 hover:bg-[#F8F5ED] flex items-center gap-2 cursor-pointer"
+                            >
+                              <MapPin className="w-3.5 h-3.5 text-[#C96F50] shrink-0" />
+                              <span className="truncate">{item.display_name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap gap-1.5 text-[11px]">
+                        {QUICK_LANDMARKS.map((lm) => (
+                          <button
+                            key={lm.label}
                             type="button"
                             onClick={() => {
-                              const lat = Number(parseFloat(item.lat).toFixed(6));
-                              const lng = Number(parseFloat(item.lon).toFixed(6));
-                              setProbLat(lat);
-                              setProbLng(lng);
-                              setProbAddress(item.display_name);
-                              setSearchResults([]);
+                              setProbLat(lm.lat);
+                              setProbLng(lm.lng);
+                              setProbAddress(lm.label);
+                              setProbArea(lm.area);
+                              setProbDivision(lm.div);
+                              setSegmentRuralUrban(lm.rural);
                             }}
-                            className="w-full text-left px-3 py-2 hover:bg-blue-50 flex items-center gap-2 cursor-pointer"
+                            className="px-2.5 py-1 rounded-full bg-[#EFE9DC] hover:bg-[#DCE8DA] text-[#174C3C] font-medium cursor-pointer"
                           >
-                            <MapPin className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                            <span className="truncate">{item.display_name}</span>
+                            {lm.label}
                           </button>
                         ))}
                       </div>
-                    )}
 
-                    {/* Quick Service Area Pills */}
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="text-slate-500 font-semibold mr-1">
-                        Quick Pin Landmarks:
-                      </span>
-                      {QUICK_LANDMARKS.map((lm) => (
+                      <LocationPickerMap
+                        currLat={currLat}
+                        currLng={currLng}
+                        probLat={probLat}
+                        probLng={probLng}
+                        isDifferentLocation={isDifferentLocation}
+                        onSelectProblemCoords={handleMapPinChange}
+                        heightClass="h-64"
+                      />
+
+                      <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                        <div className="sm:col-span-2">
+                          <label className="block font-bold text-[#174C3C] uppercase mb-1">
+                            Actual Problem Address * (Editable)
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={probAddress}
+                            onChange={(e) => setProbAddress(e.target.value)}
+                            placeholder="Plot / Pole No., Landmark, Street"
+                            className="w-full px-3.5 py-2 text-sm bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#174C3C] uppercase mb-1">
+                            Service Division
+                          </label>
+                          <select
+                            value={probDivision}
+                            onChange={(e) => setProbDivision(e.target.value)}
+                            className="w-full px-3 py-2 text-sm bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                          >
+                            <option value="Bhubaneswar Central">Bhubaneswar Central</option>
+                            <option value="Cuttack City">Cuttack City</option>
+                            <option value="Khordha Rural">Khordha Rural</option>
+                            <option value="Puri Coastal">Puri Coastal</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#174C3C] uppercase mb-1">
+                            Area Type
+                          </label>
+                          <select
+                            value={segmentRuralUrban}
+                            onChange={(e) => setSegmentRuralUrban(e.target.value)}
+                            className="w-full px-3 py-2 text-sm bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                          >
+                            <option value="Urban">Urban Feeder</option>
+                            <option value="Rural">Rural Feeder</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-between pt-3 border-t border-[#EFE9DC]">
                         <button
-                          key={lm.label}
+                          type="button"
+                          onClick={() => setRegStep(1)}
+                          className="px-4 py-2.5 rounded-xl bg-[#EFE9DC] text-[#242824] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-4 h-4" /> Back
+                        </button>
+                        <button
                           type="button"
                           onClick={() => {
-                            setProbLat(lm.lat);
-                            setProbLng(lm.lng);
-                            setProbAddress(lm.label);
-                            setProbArea(lm.area);
-                            setProbDivision(lm.div);
-                            setSegmentRuralUrban(lm.rural);
+                            if (!probAddress.trim()) {
+                              setSubmitError('Please enter or pin the electricity problem address.');
+                              return;
+                            }
+                            setSubmitError('');
+                            setRegStep(3);
                           }}
-                          className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium border border-slate-200 cursor-pointer"
+                          className="px-6 py-2.5 rounded-xl bg-[#174C3C] hover:bg-[#10382C] text-[#F8F5ED] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
                         >
-                          {lm.label}
+                          <span>Review &amp; Confirm</span>
+                          <ArrowRight className="w-4 h-4" />
                         </button>
-                      ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
-                  {/* Interactive Leaflet Map */}
-                  <LocationPickerMap
-                    currLat={currLat}
-                    currLng={currLng}
-                    probLat={probLat}
-                    probLng={probLng}
-                    isDifferentLocation={isDifferentLocation}
-                    onSelectProblemCoords={handleMapPinChange}
-                  />
-
-                  {/* Editable Problem Address, Area & Division Fields */}
-                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Exact Complaint / Problem Address * (Editable)
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={probAddress}
-                        onChange={(e) => setProbAddress(e.target.value)}
-                        placeholder="Plot / Pole No., Landmark, Street Name"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Service Division
-                      </label>
-                      <select
-                        value={probDivision}
-                        onChange={(e) => setProbDivision(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                      >
-                        <option value="Bhubaneswar Central">Bhubaneswar Central</option>
-                        <option value="Cuttack City">Cuttack City</option>
-                        <option value="Khordha Rural">Khordha Rural</option>
-                        <option value="Puri Coastal">Puri Coastal</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Feeder Segment
-                      </label>
-                      <select
-                        value={segmentRuralUrban}
-                        onChange={(e) => setSegmentRuralUrban(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                      >
-                        <option value="Urban">Urban Feeder</option>
-                        <option value="Rural">Rural Feeder</option>
-                      </select>
-                    </div>
-                  </div>
-                </section>
-
-                <div className="pt-4 border-t border-slate-200 flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={submittingComplaint}
-                    className="px-7 py-3.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm shadow-sm transition disabled:opacity-50 cursor-pointer"
-                  >
-                    {submittingComplaint ? 'Registering & Routing...' : 'Submit Electricity Complaint'}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        )}
-
-        {/* ========================================================= */}
-        {/* VIEW C: DEDICATED COMPLAINT TRACKING PAGE                 */}
-        {/* ========================================================= */}
-        {tab === 'track' && (
-          <div className="grid lg:grid-cols-4 gap-6">
-            {/* Ticket Selector Sidebar */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 h-fit">
-              <h2 className="text-sm font-bold uppercase text-slate-500 mb-3">
-                Your Complaints
-              </h2>
-              {!dashData?.complaints?.length ? (
-                <p className="text-xs text-slate-400">No complaints registered yet.</p>
-              ) : (
-                <div className="space-y-2">
-                  {dashData.complaints.map((c: any) => (
-                    <button
-                      key={c.ticket_id}
-                      onClick={() => setSelectedTicketId(c.ticket_id)}
-                      className={`w-full text-left p-3 rounded-xl border text-xs transition cursor-pointer ${
-                        selectedTicketId === c.ticket_id
-                          ? 'bg-blue-50 border-blue-600'
-                          : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="flex justify-between items-center font-mono font-bold text-slate-900">
-                        <span>{c.ticket_id}</span>
-                        <span
-                          className={`font-sans text-[10px] px-1.5 py-0.5 rounded ${
-                            c.current_status === 'Resolved'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-blue-100 text-blue-800'
-                          }`}
-                        >
-                          {c.current_status}
+                  {/* STEP 3: REVIEW & SUBMIT */}
+                  {regStep === 3 && (
+                    <div className="space-y-5 animate-fade-up">
+                      <div className="p-4 rounded-2xl bg-[#EFE9DC]/70 border border-[#D6AD60]/50 flex items-center justify-between text-xs">
+                        <span className="inline-flex items-center gap-2 font-semibold text-[#174C3C]">
+                          <Clock className="w-4 h-4" /> Auto-Captured Date &amp; Time
                         </span>
+                        <span className="font-mono font-bold text-[#242824]">{nowClock}</span>
                       </div>
-                      <div className="font-semibold text-slate-700 mt-1 truncate">
-                        {c.final_category}
+
+                      <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                        <div className="p-4 rounded-2xl bg-[#F8F5ED] border border-[#EFE9DC] space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase text-[#242824]/55">
+                            Complaint Summary
+                          </div>
+                          <div><strong>Consumer:</strong> {consumer?.name} ({accId})</div>
+                          <div><strong>Consumer Type:</strong> {consumerCategory}</div>
+                          <div>
+                            <strong>Category:</strong>{' '}
+                            {userSelectedCategory === 'AUTO'
+                              ? `Auto-Detect (${aiPreview?.predicted_category || 'AI Classified on submit'})`
+                              : userSelectedCategory}
+                          </div>
+                          <div className="pt-1 text-[#242824]/80">“{description}”</div>
+                        </div>
+
+                        <div className="p-4 rounded-2xl bg-[#F8F5ED] border border-[#C96F50]/40 space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase text-[#C96F50]">
+                            Confirmed Problem Location
+                          </div>
+                          <div className="font-bold text-sm text-[#242824]">{probAddress}</div>
+                          <div>{probDivision} ({segmentRuralUrban})</div>
+                          <div className="font-mono text-[11px] text-[#242824]/60">
+                            Pin: {probLat.toFixed(5)}, {probLng.toFixed(5)}
+                          </div>
+                          {isDifferentLocation && (
+                            <div className="text-[11px] text-[#783D4B] font-semibold">
+                              Remote Report · Consumer at: {currAddress || 'different GPS location'}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                        {c.problem_address}
+
+                      <div className="flex justify-between pt-3 border-t border-[#EFE9DC]">
+                        <button
+                          type="button"
+                          onClick={() => setRegStep(2)}
+                          className="px-4 py-2.5 rounded-xl bg-[#EFE9DC] text-[#242824] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-4 h-4" /> Edit Location
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSubmitComplaint}
+                          disabled={submittingComplaint}
+                          className="px-7 py-3 rounded-xl bg-[#174C3C] hover:bg-[#10382C] text-[#F8F5ED] text-sm font-bold shadow-md transition disabled:opacity-50 cursor-pointer"
+                        >
+                          {submittingComplaint ? 'Submitting Complaint...' : 'Confirm & Submit Complaint'}
+                        </button>
                       </div>
-                    </button>
-                  ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
+          )}
 
-            {/* Detailed Visual Progress Tracker & Timeline */}
-            <div className="lg:col-span-3 space-y-6">
-              {loadingTrack ? (
-                <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-                  Loading tracking details...
+          {/* ========================================================= */}
+          {/* 3. MY COMPLAINTS / HISTORY LIST                           */}
+          {/* ========================================================= */}
+          {(section === 'my-complaints' || section === 'history') && (
+            <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 space-y-4">
+              <div className="flex flex-wrap justify-between items-center gap-3">
+                <div>
+                  <h1 className="heading-editorial text-2xl text-[#174C3C]">
+                    {section === 'history' ? 'Resolved Complaint History' : 'My Registered Complaints'}
+                  </h1>
+                  <p className="text-xs text-[#242824]/60">
+                    Click any ticket to open its visual progress tracker and timeline.
+                  </p>
                 </div>
-              ) : !trackingDetail?.complaint ? (
-                <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-                  Select a complaint from the left to view live progress and timeline.
+                <input
+                  type="text"
+                  value={mySearch}
+                  onChange={(e) => setMySearch(e.target.value)}
+                  placeholder="Search Ticket ID or address..."
+                  className="px-3.5 py-2 text-xs bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl w-64"
+                />
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#EFE9DC] text-[#242824]/60 uppercase text-[11px]">
+                      <th className="py-3 pr-3">Ticket ID</th>
+                      <th className="py-3 pr-3">Category</th>
+                      <th className="py-3 pr-3">Problem Location</th>
+                      <th className="py-3 pr-3">Registered</th>
+                      <th className="py-3 pr-3">Status</th>
+                      <th className="py-3">Track</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFE9DC]">
+                    {(section === 'history'
+                      ? filteredMyComplaints.filter((c: any) => c.current_status === 'Resolved')
+                      : filteredMyComplaints
+                    ).map((c: any) => (
+                      <tr key={c.ticket_id} className="hover:bg-[#F8F5ED]">
+                        <td className="py-3 pr-3 font-mono font-bold text-[#174C3C]">
+                          {c.ticket_id}
+                          {c.is_safety_critical ? (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#783D4B] text-[#F8F5ED] text-[10px] font-sans">
+                              SAFETY
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="py-3 pr-3 font-semibold">{c.final_category}</td>
+                        <td className="py-3 pr-3 text-[#242824]/70 max-w-[220px] truncate">
+                          {c.problem_address}
+                        </td>
+                        <td className="py-3 pr-3 text-[#242824]/60 whitespace-nowrap">
+                          {formatDateTime(c.registered_at)}
+                        </td>
+                        <td className="py-3 pr-3">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                              c.current_status === 'Resolved'
+                                ? 'bg-[#DCE8DA] text-[#174C3C]'
+                                : 'bg-[#EFE9DC] text-[#C96F50]'
+                            }`}
+                          >
+                            {c.current_status}
+                          </span>
+                        </td>
+                        <td className="py-3">
+                          <button
+                            onClick={() => {
+                              setSelectedTicketId(c.ticket_id);
+                              openSection('track');
+                            }}
+                            className="font-bold text-[#174C3C] hover:underline cursor-pointer"
+                          >
+                            Track →
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 4. DEDICATED COMPLAINT TRACKING PAGE                      */}
+          {/* ========================================================= */}
+          {section === 'track' && (
+            <div className="space-y-5">
+              <div className="bg-white rounded-2xl border border-[#EFE9DC] p-4 flex flex-wrap items-center justify-between gap-3">
+                <h1 className="heading-editorial text-2xl text-[#174C3C]">Track Complaint</h1>
+                <select
+                  value={selectedTicketId}
+                  onChange={(e) => setSelectedTicketId(e.target.value)}
+                  className="px-3.5 py-2 text-xs font-mono font-bold bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                >
+                  {allComplaints.map((c: any) => (
+                    <option key={c.ticket_id} value={c.ticket_id}>
+                      {c.ticket_id} — {c.final_category} ({c.current_status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {loadingTrack || !trackingDetail?.complaint ? (
+                <div className="bg-white rounded-3xl border border-[#EFE9DC] p-10 text-center text-sm text-[#242824]/60">
+                  {loadingTrack ? 'Loading live complaint tracker...' : 'Select a complaint to view progress.'}
                 </div>
               ) : (
                 (() => {
                   const c = trackingDetail.complaint;
                   const stages: string[] = trackingDetail.stages || [];
                   const currentIdx = Math.max(0, stages.indexOf(c.current_status));
-
                   return (
-                    <>
-                      <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6">
-                        <div className="flex flex-wrap justify-between items-start gap-3 pb-4 border-b border-slate-200">
+                    <div className="space-y-6">
+                      <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 space-y-6">
+                        <div className="flex flex-wrap justify-between items-start gap-3 pb-4 border-b border-[#EFE9DC]">
                           <div>
                             <div className="flex items-center gap-2">
-                              <h1 className="text-2xl font-extrabold font-mono text-slate-900">
+                              <span className="font-mono text-xl font-extrabold text-[#174C3C]">
                                 {c.ticket_id}
-                              </h1>
+                              </span>
                               {c.is_safety_critical ? (
-                                <span className="px-2.5 py-0.5 rounded-full bg-red-600 text-white text-xs font-bold">
-                                  CRITICAL SAFETY PRIORITY
+                                <span className="px-2.5 py-0.5 rounded-full bg-[#783D4B] text-[#F8F5ED] text-[11px] font-bold">
+                                  SAFETY PRIORITY
                                 </span>
                               ) : null}
                             </div>
-                            <p className="text-sm font-semibold text-blue-800 mt-0.5">
+                            <p className="text-sm font-semibold text-[#C96F50] mt-0.5">
                               {c.final_category} · {c.consumer_category}
                             </p>
                           </div>
-                          <div className="text-right">
-                            <span className="inline-block px-3 py-1 rounded-full bg-blue-100 text-blue-900 font-bold text-xs">
+                          <div className="text-right text-xs">
+                            <span className="inline-block px-3 py-1 rounded-full bg-[#DCE8DA] text-[#174C3C] font-bold">
                               {c.current_status}
                             </span>
-                            <div className="text-xs text-slate-500 mt-1">
+                            <div className="text-[#242824]/55 mt-1">
                               Registered: {formatDateTime(c.registered_at)}
                             </div>
                           </div>
                         </div>
 
-                        {/* 6-Stage Visual Progress Tracker */}
-                        <div>
-                          <div className="text-xs font-bold uppercase text-slate-500 mb-3">
-                            Resolution Lifecycle Progress
-                          </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-                            {stages.map((st, idx) => {
-                              const done =
-                                c.current_status === 'Resolved' || idx <= currentIdx;
-                              const isCurrent = c.current_status === st;
-                              return (
-                                <div
-                                  key={st}
-                                  className={`p-2.5 rounded-xl border text-center text-xs ${
-                                    isCurrent
-                                      ? 'bg-blue-700 text-white border-blue-700 font-bold shadow-sm'
-                                      : done
-                                      ? 'bg-emerald-50 text-emerald-900 border-emerald-300 font-semibold'
-                                      : 'bg-slate-50 text-slate-400 border-slate-200'
-                                  }`}
-                                >
-                                  <div className="text-[10px] opacity-80 mb-0.5">
-                                    Step {idx + 1}
-                                  </div>
-                                  <div className="leading-tight">{st}</div>
-                                </div>
-                              );
-                            })}
-                          </div>
+                        {/* 6-Stage Progress Tracker */}
+                        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                          {stages.map((st, idx) => {
+                            const done = c.current_status === 'Resolved' || idx <= currentIdx;
+                            const isCur = c.current_status === st;
+                            return (
+                              <div
+                                key={st}
+                                className={`p-3 rounded-2xl border text-center text-xs transition ${
+                                  isCur
+                                    ? 'bg-[#174C3C] text-[#F8F5ED] border-[#174C3C] font-bold'
+                                    : done
+                                    ? 'bg-[#DCE8DA] text-[#174C3C] border-[#239B75]/30 font-semibold'
+                                    : 'bg-[#F8F5ED] text-[#242824]/45 border-[#EFE9DC]'
+                                }`}
+                              >
+                                <div className="text-[10px] opacity-75">Step {idx + 1}</div>
+                                <div className="mt-0.5 leading-tight">{st}</div>
+                              </div>
+                            );
+                          })}
                         </div>
 
-                        {/* Key Metadata Cards (Separating Estimated Time vs Official Regulatory Deadline) */}
-                        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-                          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                            <div className="text-slate-500 uppercase font-semibold text-[11px] flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-red-600" />
-                              Problem Location
+                        <div className="grid sm:grid-cols-3 gap-4 text-xs">
+                          <div className="p-4 rounded-2xl bg-[#F8F5ED] border border-[#EFE9DC]">
+                            <div className="font-bold uppercase text-[10px] text-[#C96F50] flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5" /> Problem Location
                             </div>
-                            <div className="font-bold text-slate-900 mt-1">
-                              {c.problem_address}
-                            </div>
-                            <div className="text-slate-500 mt-1 font-mono text-[11px]">
-                              {Number(c.problem_lat).toFixed(4)}, {Number(c.problem_lng).toFixed(4)} ({c.problem_division})
-                            </div>
-                            {c.is_different_location ? (
-                              <span className="inline-block mt-1.5 px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
-                                Reported remotely from another location
-                              </span>
-                            ) : null}
+                            <div className="font-bold text-[#242824] mt-1">{c.problem_address}</div>
+                            <div className="text-[#242824]/60 mt-1">{c.problem_division}</div>
                           </div>
-
-                          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                            <div className="text-slate-500 uppercase font-semibold text-[11px] flex items-center gap-1">
-                              <Building2 className="w-3.5 h-3.5 text-blue-700" />
-                              Assigned Office &amp; Crew
+                          <div className="p-4 rounded-2xl bg-[#F8F5ED] border border-[#EFE9DC]">
+                            <div className="font-bold uppercase text-[10px] text-[#174C3C] flex items-center gap-1">
+                              <Building2 className="w-3.5 h-3.5" /> Assigned Office &amp; Crew
                             </div>
-                            <div className="font-bold text-slate-900 mt-1">
-                              {c.assigned_office_name || 'Pending Office Assignment'}
+                            <div className="font-bold text-[#242824] mt-1">
+                              {c.assigned_office_name || 'Pending'}
                             </div>
-                            <div className="text-slate-600 mt-1">
-                              Officer: <strong>{c.assigned_officer_name || 'Duty Queue'}</strong>
-                            </div>
-                            <div className="text-slate-600">
-                              Technician: <strong>{c.assigned_technician_name || 'Awaiting Dispatch'}</strong>
+                            <div className="text-[#242824]/65 mt-1">
+                              Officer: {c.assigned_officer_name || 'Duty Queue'} · Tech:{' '}
+                              {c.assigned_technician_name || 'Awaiting Dispatch'}
                             </div>
                           </div>
-
-                          <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200">
-                            <div className="text-blue-800 uppercase font-semibold text-[11px]">
-                              Timelines (Estimated vs. Official SLA)
+                          <div className="p-4 rounded-2xl bg-[#EFE9DC]/70 border border-[#D6AD60]/50">
+                            <div className="font-bold uppercase text-[10px] text-[#174C3C]">
+                              Estimated vs. Official Deadline
                             </div>
-                            <div className="mt-1 text-slate-800">
-                              Est. Resolution:{' '}
-                              <strong>~{c.predicted_resolution_hours}h</strong> ({formatDateTime(c.predicted_resolution_at)})
+                            <div className="mt-1">
+                              Est. Resolution: <strong>~{c.predicted_resolution_hours}h</strong>
                             </div>
-                            <div className="mt-1 text-amber-900">
-                              Official Regulatory Deadline:{' '}
-                              <strong>{c.official_sla_hours}h</strong> ({formatDateTime(c.official_deadline_at)})
+                            <div className="mt-0.5 text-[#783D4B]">
+                              Official SLA: <strong>{c.official_sla_hours}h</strong> ({formatDateTime(c.official_deadline_at)})
                             </div>
                           </div>
                         </div>
 
-                        {/* Original Description & Final Resolution Summary */}
-                        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-sm">
-                          <div className="text-xs font-bold uppercase text-slate-500 mb-1">
+                        <div className="p-4 rounded-2xl bg-[#F8F5ED] text-sm text-[#242824]/85">
+                          <div className="text-[10px] uppercase font-bold text-[#242824]/55 mb-1">
                             Complaint Description
                           </div>
-                          <p className="text-slate-800">{c.description}</p>
+                          {c.description}
                         </div>
-
-                        {c.current_status === 'Resolved' && c.resolution_summary && (
-                          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-sm text-emerald-950">
-                            <div className="text-xs font-bold uppercase text-emerald-800 mb-1">
-                              Final Resolution Summary ({formatDateTime(c.resolved_at)})
-                            </div>
-                            <p className="font-medium">{c.resolution_summary}</p>
-                            {c.actions_taken && (
-                              <p className="text-xs text-emerald-800 mt-1">
-                                Actions Taken: {c.actions_taken}
-                              </p>
-                            )}
-                          </div>
-                        )}
                       </div>
 
-                      {/* Timestamped History & Submit Additional Info */}
+                      {/* History & Followup */}
                       <div className="grid md:grid-cols-5 gap-6">
-                        <div className="md:col-span-3 bg-white rounded-2xl border border-slate-200 p-5">
-                          <h3 className="text-sm font-bold uppercase text-slate-700 mb-4">
-                            Timestamped Complaint Activity History
+                        <div className="md:col-span-3 bg-white rounded-3xl border border-[#EFE9DC] p-5">
+                          <h3 className="heading-editorial text-lg text-[#174C3C] mb-4">
+                            Timestamped Updates
                           </h3>
                           <div className="space-y-4">
                             {trackingDetail.history?.map((h: any) => (
-                              <div
-                                key={h.id}
-                                className="relative pl-5 border-l-2 border-blue-200 pb-1"
-                              >
-                                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 absolute -left-[6px] top-1" />
-                                <div className="flex flex-wrap justify-between text-[11px] text-slate-500">
-                                  <span className="font-semibold text-blue-800">
-                                    {h.actor_type} · {h.actor_name}
-                                  </span>
+                              <div key={h.id} className="pl-4 border-l-2 border-[#239B75]/40 relative text-xs">
+                                <span className="w-2.5 h-2.5 rounded-full bg-[#174C3C] absolute -left-[6px] top-1" />
+                                <div className="flex justify-between text-[11px] text-[#242824]/55">
+                                  <span className="font-semibold text-[#174C3C]">{h.actor_name}</span>
                                   <span>{formatDateTime(h.created_at)}</span>
                                 </div>
-                                <div className="text-xs font-bold text-slate-900 mt-0.5">
-                                  {h.action_title}
-                                </div>
-                                {h.remarks && (
-                                  <p className="text-xs text-slate-600 mt-0.5">
-                                    {h.remarks}
-                                  </p>
-                                )}
+                                <div className="font-bold text-[#242824] mt-0.5">{h.action_title}</div>
+                                {h.remarks && <p className="text-[#242824]/70 mt-0.5">{h.remarks}</p>}
                                 {h.attachment_path && (
                                   <a
                                     href={`/api/uploads/${h.attachment_path}${tokenQuery}`}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 mt-1 text-xs text-blue-700 font-semibold hover:underline"
+                                    className="inline-flex items-center gap-1 mt-1 text-[#C96F50] font-semibold hover:underline"
                                   >
                                     <FileText className="w-3.5 h-3.5" />
-                                    <span>View Attachment ({h.attachment_name || 'file'})</span>
+                                    {h.attachment_name || 'View Attachment'}
                                   </a>
                                 )}
                               </div>
@@ -1456,54 +1492,178 @@ export const ConsumerPortal: React.FC<ConsumerPortalProps> = ({
                           </div>
                         </div>
 
-                        {/* Add Follow-up Details or Image */}
-                        <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 h-fit">
-                          <h3 className="text-sm font-bold uppercase text-slate-700 mb-2">
-                            Submit Additional Info / Photo
+                        <div className="md:col-span-2 bg-white rounded-3xl border border-[#EFE9DC] p-5 h-fit">
+                          <h3 className="heading-editorial text-lg text-[#174C3C] mb-2">
+                            Add Info or Photo
                           </h3>
-                          <p className="text-xs text-slate-500 mb-3">
-                            Share updated pole numbers, landmarks, or photographs for the assigned field crew.
-                          </p>
                           <form onSubmit={handleFollowupSubmit} className="space-y-3">
                             <textarea
                               rows={3}
                               value={followupText}
                               onChange={(e) => setFollowupText(e.target.value)}
-                              placeholder="Add supplementary details or status inquiry..."
-                              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                              placeholder="Share pole number, landmark, or status note..."
+                              className="w-full px-3 py-2 text-xs bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
                             />
-                            <div>
-                              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                Attach Image / Document
-                              </label>
-                              <input
-                                type="file"
-                                accept=".png,.jpg,.jpeg,.webp,.pdf"
-                                onChange={(e) => setFollowupFile(e.target.files?.[0] || null)}
-                                className="w-full text-xs file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-800 file:font-semibold"
-                              />
-                            </div>
+                            <input
+                              type="file"
+                              accept=".png,.jpg,.jpeg,.webp,.pdf"
+                              onChange={(e) => setFollowupFile(e.target.files?.[0] || null)}
+                              className="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-[#EFE9DC] file:text-[#174C3C] file:font-semibold"
+                            />
                             <button
                               type="submit"
                               disabled={submittingFollowup}
-                              className="w-full py-2 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                              className="w-full py-2.5 rounded-xl bg-[#174C3C] hover:bg-[#10382C] text-[#F8F5ED] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                             >
                               <Upload className="w-3.5 h-3.5" />
-                              <span>
-                                {submittingFollowup ? 'Uploading...' : 'Send Update to Department'}
-                              </span>
+                              <span>{submittingFollowup ? 'Sending...' : 'Send Update'}</span>
                             </button>
                           </form>
                         </div>
                       </div>
-                    </>
+                    </div>
                   );
                 })()
               )}
             </div>
-          </div>
-        )}
-      </main>
+          )}
+
+          {/* ========================================================= */}
+          {/* 5. NOTIFICATIONS / HELP / FAQ / ACCOUNT PAGES             */}
+          {/* ========================================================= */}
+          {section === 'notifications' && (
+            <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 space-y-4">
+              <h1 className="heading-editorial text-2xl text-[#174C3C]">Notifications</h1>
+              {!dashData?.notifications?.length ? (
+                <p className="text-sm text-[#242824]/60">You have no notifications.</p>
+              ) : (
+                <div className="divide-y divide-[#EFE9DC]">
+                  {dashData.notifications.map((n: any) => (
+                    <div key={n.id} className="py-3.5">
+                      <div className="flex justify-between text-xs">
+                        <strong className="text-[#174C3C]">{n.title}</strong>
+                        <span className="text-[#242824]/50">{formatDateTime(n.created_at)}</span>
+                      </div>
+                      <p className="text-xs text-[#242824]/75 mt-1">{n.message}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {section === 'help' && (
+            <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 space-y-5">
+              <h1 className="heading-editorial text-2xl text-[#174C3C]">Help and Support</h1>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="p-5 rounded-2xl bg-[#783D4B] text-[#F8F5ED] space-y-2">
+                  <div className="flex items-center gap-2 font-bold text-[#D6AD60]">
+                    <PhoneCall className="w-5 h-5" /> 24×7 Emergency Helpline: 1912
+                  </div>
+                  <p className="text-xs text-[#F8F5ED]/85 leading-relaxed">
+                    Call immediately for fallen live wires, transformer fires, electric shock incidents, or exposed overhead conductors.
+                  </p>
+                </div>
+                <div className="p-5 rounded-2xl bg-[#F8F5ED] border border-[#EFE9DC] space-y-2">
+                  <div className="font-bold text-[#174C3C]">Consumer Care Desk</div>
+                  <p className="text-xs text-[#242824]/75 leading-relaxed">
+                    Email: support@vidyutseva.gov.in<br />
+                    Office Hours: Mon–Sat, 9:00 AM – 6:00 PM (Online portal active 24×7).
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'faq' && (
+            <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 space-y-4">
+              <h1 className="heading-editorial text-2xl text-[#174C3C]">
+                Frequently Asked Questions
+              </h1>
+              <div className="space-y-2.5">
+                {FAQ_ITEMS.map((item, idx) => (
+                  <div key={idx} className="rounded-2xl border border-[#EFE9DC] overflow-hidden">
+                    <button
+                      onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
+                      className="w-full px-4 py-3.5 text-left text-sm font-semibold text-[#174C3C] bg-[#F8F5ED] flex justify-between items-center cursor-pointer"
+                    >
+                      <span>{item.q}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform ${openFaq === idx ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {openFaq === idx && (
+                      <div className="px-4 py-3 text-xs text-[#242824]/80 leading-relaxed bg-white">
+                        {item.a}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(section === 'profile' || section === 'consumer-details') && (
+            <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 space-y-4">
+              <h1 className="heading-editorial text-2xl text-[#174C3C]">
+                {section === 'profile' ? 'My Profile' : 'Electricity Consumer Details'}
+              </h1>
+              <div className="grid sm:grid-cols-2 gap-4 text-sm">
+                <div className="p-4 rounded-2xl bg-[#F8F5ED]">
+                  <div className="text-[11px] uppercase font-bold text-[#242824]/55">Full Name</div>
+                  <div className="font-bold text-[#174C3C] mt-0.5">{consumer?.name}</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#F8F5ED]">
+                  <div className="text-[11px] uppercase font-bold text-[#242824]/55">Consumer / Account ID</div>
+                  <div className="font-mono font-bold text-[#174C3C] mt-0.5">{consumer?.consumer_account_id}</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#F8F5ED]">
+                  <div className="text-[11px] uppercase font-bold text-[#242824]/55">Registered Mobile</div>
+                  <div className="font-semibold mt-0.5">{consumer?.mobile}</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#F8F5ED]">
+                  <div className="text-[11px] uppercase font-bold text-[#242824]/55">Email Address</div>
+                  <div className="font-semibold mt-0.5">{consumer?.email}</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#F8F5ED]">
+                  <div className="text-[11px] uppercase font-bold text-[#242824]/55">Consumer Category</div>
+                  <div className="font-semibold mt-0.5">{consumer?.default_consumer_category}</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#F8F5ED]">
+                  <div className="text-[11px] uppercase font-bold text-[#242824]/55">Registered Premises Address</div>
+                  <div className="font-semibold mt-0.5">{consumer?.default_address || 'Not set'}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'settings' && (
+            <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 space-y-4">
+              <h1 className="heading-editorial text-2xl text-[#174C3C]">Account Settings</h1>
+              <div className="space-y-3 text-sm">
+                <label className="flex items-center justify-between p-4 rounded-2xl bg-[#F8F5ED] cursor-pointer">
+                  <span>SMS Status &amp; Resolution Alerts</span>
+                  <input
+                    type="checkbox"
+                    checked={smsAlerts}
+                    onChange={(e) => setSmsAlerts(e.target.checked)}
+                    className="accent-[#174C3C] w-4 h-4"
+                  />
+                </label>
+                <label className="flex items-center justify-between p-4 rounded-2xl bg-[#F8F5ED] cursor-pointer">
+                  <span>Email Ticket Confirmations &amp; Updates</span>
+                  <input
+                    type="checkbox"
+                    checked={emailAlerts}
+                    onChange={(e) => setEmailAlerts(e.target.checked)}
+                    className="accent-[#174C3C] w-4 h-4"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 };

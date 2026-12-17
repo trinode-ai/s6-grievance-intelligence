@@ -9,7 +9,7 @@ import {
 import { LandingGateway } from './components/LandingGateway';
 import { ConsumerAuth } from './components/ConsumerAuth';
 import { ProviderAuth } from './components/ProviderAuth';
-import { ConsumerPortal } from './components/ConsumerPortal';
+import { ConsumerPortal, ConsumerSection } from './components/ConsumerPortal';
 import { ProviderPortal } from './components/ProviderPortal';
 
 type AppView =
@@ -32,11 +32,16 @@ function initialViewFromPath(): AppView {
 
 export const App: React.FC = () => {
   const [view, setView] = useState<AppView>(initialViewFromPath);
+  const [consumerIntent, setConsumerIntent] = useState<ConsumerSection>('dashboard');
   const [consumer, setConsumer] = useState<any>(null);
   const [employee, setEmployee] = useState<any>(null);
   const [hydrating, setHydrating] = useState(true);
 
-  const navigate = (next: AppView) => {
+  const navigate = (next: AppView, intent?: 'register' | 'track') => {
+    if (intent === 'register') setConsumerIntent('register');
+    else if (intent === 'track') setConsumerIntent('track');
+    else if (next === 'consumer-portal') setConsumerIntent('dashboard');
+
     setView(next);
     const pathMap: Record<AppView, string> = {
       gateway: '/',
@@ -54,7 +59,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // Restore independent sessions on load
   useEffect(() => {
     (async () => {
       try {
@@ -80,8 +84,8 @@ export const App: React.FC = () => {
 
   if (hydrating) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm font-semibold text-slate-600">
-        Initializing Electricity Complaint Management System...
+      <div className="min-h-screen bg-[#F8F5ED] flex items-center justify-center font-serif-editorial italic text-lg text-[#174C3C]">
+        Loading Vidyut Seva…
       </div>
     );
   }
@@ -91,7 +95,8 @@ export const App: React.FC = () => {
       <ConsumerAuth
         onAuthenticated={(c) => {
           setConsumer(c);
-          navigate('consumer-portal');
+          setView('consumer-portal');
+          window.history.pushState({}, '', '/consumer/portal');
         }}
         onBackToGateway={() => navigate('gateway')}
         onSwitchToProviderAuth={() => navigate('provider-auth')}
@@ -116,8 +121,10 @@ export const App: React.FC = () => {
     return (
       <ConsumerPortal
         consumer={consumer}
+        initialSection={consumerIntent}
         onLogout={() => {
           setConsumer(null);
+          setConsumerIntent('dashboard');
           navigate('consumer-auth');
         }}
         onBackToGateway={() => navigate('gateway')}

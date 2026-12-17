@@ -219,27 +219,27 @@ export const ComplaintDetailModal: React.FC<ComplaintDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-start justify-center overflow-y-auto p-3 sm:p-6">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-6xl w-full my-4 overflow-hidden">
+      <div className="bg-[#F8F5ED] rounded-3xl border border-[#EFE9DC] shadow-2xl max-w-6xl w-full my-4 overflow-hidden animate-fade-up">
         {/* Top Bar */}
-        <div className="bg-slate-900 text-white px-6 py-4 flex flex-wrap justify-between items-center gap-3">
+        <div className="bg-[#174C3C] text-[#F8F5ED] px-6 py-4 flex flex-wrap justify-between items-center gap-3">
           <div className="flex items-center gap-3">
-            <span className="font-mono text-lg font-extrabold text-amber-400">
+            <span className="font-mono text-lg font-extrabold text-[#D6AD60]">
               {ticketId}
             </span>
             {detail?.complaint && (
               <>
-                <span className="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-xs font-semibold">
+                <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-xs font-semibold">
                   {detail.complaint.current_status}
                 </span>
                 <span
                   className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
                     detail.complaint.live_risk_category === 'Critical / Safety Priority'
-                      ? 'bg-red-600 text-white'
+                      ? 'bg-[#783D4B] text-[#F8F5ED]'
                       : detail.complaint.live_risk_category === 'High Risk'
-                      ? 'bg-orange-500 text-white'
+                      ? 'bg-[#C96F50] text-white'
                       : detail.complaint.live_risk_category === 'Medium Risk'
-                      ? 'bg-amber-400 text-slate-950'
-                      : 'bg-emerald-600 text-white'
+                      ? 'bg-[#D6AD60] text-[#242824]'
+                      : 'bg-[#239B75] text-white'
                   }`}
                 >
                   {detail.complaint.live_risk_category}
@@ -253,15 +253,15 @@ export const ComplaintDetailModal: React.FC<ComplaintDetailModalProps> = ({
               <button
                 type="button"
                 onClick={handleManualSafetyEscalation}
-                className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-[#783D4B] hover:bg-[#5E2E3A] text-[#F8F5ED] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <ShieldAlert className="w-3.5 h-3.5" />
+                <ShieldAlert className="w-3.5 h-3.5 text-[#D6AD60]" />
                 <span>Escalate as Life-Safety Hazard</span>
               </button>
             )}
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#F8F5ED] cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>

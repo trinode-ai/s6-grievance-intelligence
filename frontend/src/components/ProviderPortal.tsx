@@ -1,18 +1,36 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  LayoutDashboard,
   BarChart3,
   ListFilter,
-  Map as MapIcon,
-  Settings,
-  LogOut,
-  ShieldAlert,
-  AlertTriangle,
-  RefreshCw,
-  Search,
+  Inbox,
   Clock,
+  UserCheck,
   CheckCircle2,
   BrainCircuit,
+  GitBranch,
+  Timer,
+  AlertTriangle,
+  ShieldAlert,
+  Map as MapIcon,
+  MapPin,
+  Layers,
+  Users,
+  Landmark,
+  FileBarChart2,
+  SlidersHorizontal,
+  Settings,
+  LogOut,
+  Bell,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronDown,
+  Search,
+  RefreshCw,
+  ArrowUpDown,
+  ArrowRight,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -32,8 +50,10 @@ import {
   REGULATORY_CATEGORIES,
   setProviderToken,
 } from '../api';
+import { CountUp } from './CountUp';
 import { ComplaintDetailModal } from './ComplaintDetailModal';
 import { GisCluster, GisMarker, ProviderGisMap } from './ProviderGisMap';
+import { ProviderIntelligenceViews } from './ProviderIntelligenceViews';
 
 interface ProviderPortalProps {
   employee: any;
@@ -41,37 +61,67 @@ interface ProviderPortalProps {
   onBackToGateway: () => void;
 }
 
-type ProviderTab = 'dashboard' | 'complaints' | 'map' | 'rules';
+type ProviderSection =
+  | 'dashboard'
+  | 'analytics'
+  | 'ops-all'
+  | 'ops-new'
+  | 'ops-pending'
+  | 'ops-assigned'
+  | 'ops-resolved'
+  | 'ai-classification'
+  | 'ai-routing'
+  | 'ai-resolution'
+  | 'ai-risk'
+  | 'ai-safety'
+  | 'geo-map'
+  | 'geo-area'
+  | 'geo-clusters'
+  | 'admin-employees'
+  | 'admin-offices'
+  | 'admin-reports'
+  | 'admin-rules'
+  | 'admin-settings';
+
+const PAGE_SIZE = 8;
 
 export const ProviderPortal: React.FC<ProviderPortalProps> = ({
   employee,
   onLogout,
   onBackToGateway,
 }) => {
-  const [tab, setTab] = useState<ProviderTab>('dashboard');
+  const [section, setSection] = useState<ProviderSection>('dashboard');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    Overview: true,
+    'Complaint Operations': true,
+    'AI Intelligence': true,
+    'Geographical Intelligence': false,
+    Administration: false,
+  });
+
   const [metadata, setMetadata] = useState<any>(null);
   const [dashData, setDashData] = useState<any>(null);
+  const [healthInfo, setHealthInfo] = useState<any>(null);
   const [trendRange, setTrendRange] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [dashDivision, setDashDivision] = useState<string>('ALL');
 
-  // Complaint Management Table filters
+  // Complaints table state (search, filters, sorting, pagination)
   const [complaints, setComplaints] = useState<any[]>([]);
   const [loadingTable, setLoadingTable] = useState(false);
   const [q, setQ] = useState('');
   const [fCategory, setFCategory] = useState('ALL');
-  const [fDivision, setFDivision] = useState(
-    employee?.role === 'officer' ? employee.division : 'ALL'
-  );
-  const [fConsumerCat, setFConsumerCat] = useState('ALL');
+  const [fDivision, setFDivision] = useState('ALL');
   const [fPriority, setFPriority] = useState('ALL');
-  const [fStatus, setFStatus] = useState('ALL');
   const [fRisk, setFRisk] = useState('ALL');
-  const [fDateFrom, setFDateFrom] = useState('');
-  const [fDateTo, setFDateTo] = useState('');
-  const [fNeedsVerif, setFNeedsVerif] = useState(false);
-  const [fOnlyMine, setFOnlyMine] = useState(employee?.role === 'technician');
+  const [sortField, setSortField] = useState<'registered_at' | 'official_sla_hours' | 'priority'>(
+    'registered_at'
+  );
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState(1);
 
-  // GIS Map state
+  // GIS state
   const [mapMarkers, setMapMarkers] = useState<GisMarker[]>([]);
   const [mapClusters, setMapClusters] = useState<GisCluster[]>([]);
   const [mapCategory, setMapCategory] = useState('ALL');
@@ -79,10 +129,8 @@ export const ProviderPortal: React.FC<ProviderPortalProps> = ({
   const [mapDivision, setMapDivision] = useState('ALL');
   const [focusCoords, setFocusCoords] = useState<{ lat: number; lng: number } | null>(null);
 
-  // Selected ticket modal
+  // Active Ticket Modal & Admin SLA rules
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
-
-  // SLA Rules editing state (Admin)
   const [editingRules, setEditingRules] = useState<Record<number, any>>({});
   const [ruleSaveMsg, setRuleSaveMsg] = useState('');
 
@@ -116,43 +164,14 @@ export const ProviderPortal: React.FC<ProviderPortalProps> = ({
   const loadComplaints = useCallback(async () => {
     setLoadingTable(true);
     try {
-      const params = new URLSearchParams();
-      if (q) params.set('q', q);
-      if (fCategory !== 'ALL') params.set('category', fCategory);
-      if (fDivision !== 'ALL') params.set('division', fDivision);
-      if (fConsumerCat !== 'ALL') params.set('consumer_category', fConsumerCat);
-      if (fPriority !== 'ALL') params.set('priority', fPriority);
-      if (fStatus !== 'ALL') params.set('status', fStatus);
-      if (fRisk !== 'ALL') params.set('risk', fRisk);
-      if (fDateFrom) params.set('date_from', fDateFrom);
-      if (fDateTo) params.set('date_to', fDateTo);
-      if (fNeedsVerif) params.set('needs_verification', '1');
-      if (fOnlyMine) params.set('only_mine', '1');
-
-      const rows = await apiFetch(
-        `/api/provider/complaints?${params.toString()}`,
-        {},
-        'provider'
-      );
+      const rows = await apiFetch('/api/provider/complaints', {}, 'provider');
       setComplaints(rows);
     } catch (err) {
       console.error(err);
     } finally {
       setLoadingTable(false);
     }
-  }, [
-    q,
-    fCategory,
-    fDivision,
-    fConsumerCat,
-    fPriority,
-    fStatus,
-    fRisk,
-    fDateFrom,
-    fDateTo,
-    fNeedsVerif,
-    fOnlyMine,
-  ]);
+  }, []);
 
   const loadMapData = useCallback(async () => {
     try {
@@ -160,11 +179,7 @@ export const ProviderPortal: React.FC<ProviderPortalProps> = ({
       if (mapCategory !== 'ALL') params.set('category', mapCategory);
       if (mapStatus !== 'ALL') params.set('status', mapStatus);
       if (mapDivision !== 'ALL') params.set('division', mapDivision);
-      const res = await apiFetch(
-        `/api/provider/map?${params.toString()}`,
-        {},
-        'provider'
-      );
+      const res = await apiFetch(`/api/provider/map?${params.toString()}`, {}, 'provider');
       setMapMarkers(res.markers || []);
       setMapClusters(res.clusters || []);
     } catch (err) {
@@ -174,25 +189,23 @@ export const ProviderPortal: React.FC<ProviderPortalProps> = ({
 
   useEffect(() => {
     loadMetadata();
-  }, [loadMetadata]);
+    loadComplaints();
+    apiFetch('/api/health').then(setHealthInfo).catch(() => null);
+  }, [loadMetadata, loadComplaints]);
 
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
 
   useEffect(() => {
-    if (tab === 'complaints') loadComplaints();
-  }, [tab, loadComplaints]);
-
-  useEffect(() => {
-    if (tab === 'map') loadMapData();
-  }, [tab, loadMapData]);
+    if (section === 'geo-map' || section === 'geo-clusters') loadMapData();
+  }, [section, loadMapData]);
 
   const refreshAll = () => {
     loadMetadata();
     loadDashboard();
-    if (tab === 'complaints') loadComplaints();
-    if (tab === 'map') loadMapData();
+    loadComplaints();
+    if (section === 'geo-map' || section === 'geo-clusters') loadMapData();
   };
 
   const handleSaveRule = async (ruleId: number) => {
@@ -219,130 +232,367 @@ export const ProviderPortal: React.FC<ProviderPortalProps> = ({
     }
   };
 
+  // Filtered + Sorted + Paginated complaints for Complaint Operations pages
+  const filteredOpsComplaints = useMemo(() => {
+    let list = [...complaints];
+    if (section === 'ops-new') {
+      list = list.filter((c) => ['Submitted', 'AI Classified'].includes(c.current_status));
+    } else if (section === 'ops-pending') {
+      list = list.filter((c) =>
+        ['Submitted', 'AI Classified', 'Assigned to Office', 'Under Investigation'].includes(
+          c.current_status
+        )
+      );
+    } else if (section === 'ops-assigned') {
+      list = list.filter((c) => c.current_status === 'Technician Assigned' || c.assigned_technician_id);
+    } else if (section === 'ops-resolved') {
+      list = list.filter((c) => c.current_status === 'Resolved');
+    }
+
+    if (q.trim()) {
+      const s = q.toLowerCase();
+      list = list.filter(
+        (c) =>
+          c.ticket_id?.toLowerCase().includes(s) ||
+          c.consumer_account_id?.toLowerCase().includes(s) ||
+          c.problem_address?.toLowerCase().includes(s) ||
+          c.final_category?.toLowerCase().includes(s)
+      );
+    }
+    if (fCategory !== 'ALL') list = list.filter((c) => c.final_category === fCategory);
+    if (fDivision !== 'ALL') list = list.filter((c) => c.problem_division === fDivision);
+    if (fPriority !== 'ALL') list = list.filter((c) => c.priority === fPriority);
+    if (fRisk !== 'ALL') {
+      list =
+        fRisk === 'OVERDUE'
+          ? list.filter((c) => c.is_overdue)
+          : list.filter((c) => c.live_risk_category === fRisk);
+    }
+
+    const prioWeight: Record<string, number> = {
+      'Critical / Safety': 4,
+      High: 3,
+      Medium: 2,
+      Low: 1,
+    };
+
+    list.sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'official_sla_hours') {
+        cmp = Number(a.official_sla_hours) - Number(b.official_sla_hours);
+      } else if (sortField === 'priority') {
+        cmp = (prioWeight[a.priority] || 0) - (prioWeight[b.priority] || 0);
+      } else {
+        cmp = String(a.registered_at).localeCompare(String(b.registered_at));
+      }
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+    return list;
+  }, [complaints, section, q, fCategory, fDivision, fPriority, fRisk, sortField, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredOpsComplaints.length / PAGE_SIZE));
+  const pagedComplaints = filteredOpsComplaints.slice(
+    (page - 1) * PAGE_SIZE,
+    page * PAGE_SIZE
+  );
+
+  const toggleSort = (field: 'registered_at' | 'official_sla_hours' | 'priority') => {
+    if (sortField === field) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortField(field);
+      setSortDir('desc');
+    }
+  };
+
+  const sidebarGroups = [
+    {
+      name: 'Overview',
+      items: [
+        { id: 'dashboard' as ProviderSection, label: 'Dashboard', icon: LayoutDashboard },
+        { id: 'analytics' as ProviderSection, label: 'Analytics', icon: BarChart3 },
+      ],
+    },
+    {
+      name: 'Complaint Operations',
+      items: [
+        { id: 'ops-all' as ProviderSection, label: 'All Complaints', icon: ListFilter },
+        { id: 'ops-new' as ProviderSection, label: 'New Complaints', icon: Inbox },
+        { id: 'ops-pending' as ProviderSection, label: 'Pending Complaints', icon: Clock },
+        { id: 'ops-assigned' as ProviderSection, label: 'Assigned Complaints', icon: UserCheck },
+        { id: 'ops-resolved' as ProviderSection, label: 'Resolved Complaints', icon: CheckCircle2 },
+      ],
+    },
+    {
+      name: 'AI Intelligence',
+      items: [
+        { id: 'ai-classification' as ProviderSection, label: 'AI Classification', icon: BrainCircuit },
+        { id: 'ai-routing' as ProviderSection, label: 'Intelligent Routing', icon: GitBranch },
+        { id: 'ai-resolution' as ProviderSection, label: 'Resolution Prediction', icon: Timer },
+        { id: 'ai-risk' as ProviderSection, label: 'Deadline Risk Analysis', icon: AlertTriangle },
+        {
+          id: 'ai-safety' as ProviderSection,
+          label: 'Safety-Critical Alerts',
+          icon: ShieldAlert,
+          badge: dashData?.stats?.safety_critical_complaints || 0,
+        },
+      ],
+    },
+    {
+      name: 'Geographical Intelligence',
+      items: [
+        { id: 'geo-map' as ProviderSection, label: 'Complaint Map', icon: MapIcon },
+        { id: 'geo-area' as ProviderSection, label: 'Area-wise Analysis', icon: MapPin },
+        { id: 'geo-clusters' as ProviderSection, label: 'Complaint Clustering', icon: Layers },
+      ],
+    },
+    {
+      name: 'Administration',
+      items: [
+        { id: 'admin-employees' as ProviderSection, label: 'Employee Management', icon: Users },
+        { id: 'admin-offices' as ProviderSection, label: 'Office / Divisions', icon: Landmark },
+        { id: 'admin-reports' as ProviderSection, label: 'Reports', icon: FileBarChart2 },
+        { id: 'admin-rules' as ProviderSection, label: 'Response-Time Rules', icon: SlidersHorizontal },
+        { id: 'admin-settings' as ProviderSection, label: 'System Settings', icon: Settings },
+      ],
+    },
+  ];
+
   const stats = dashData?.stats || {};
   const perf = dashData?.performance || {};
+  const todayLabel = new Date().toLocaleDateString('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const renderStatusPill = (c: any) => {
+    if (c.is_safety_critical && c.current_status !== 'Resolved') {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full bg-[#783D4B] text-[#F8F5ED] text-[10px] font-bold">
+          Critical / Safety
+        </span>
+      );
+    }
+    if (c.current_status === 'Resolved') {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full bg-[#DCE8DA] text-[#174C3C] text-[10px] font-bold">
+          Resolved
+        </span>
+      );
+    }
+    if (c.live_risk_category === 'High Risk' || c.is_overdue) {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full bg-[#C96F50]/20 text-[#C96F50] text-[10px] font-bold">
+          High Risk · {c.current_status}
+        </span>
+      );
+    }
+    if (c.current_status === 'Under Investigation') {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full bg-[#242824]/10 text-[#242824] text-[10px] font-bold">
+          Under Review
+        </span>
+      );
+    }
+    return (
+      <span className="px-2.5 py-0.5 rounded-full bg-[#D6AD60]/30 text-[#242824] text-[10px] font-bold">
+        Pending · {c.current_status}
+      </span>
+    );
+  };
+
+  const renderSidebar = () => (
+    <div className="flex flex-col h-full bg-[#242824] text-[#F8F5ED]">
+      <div className="px-4 h-16 flex items-center justify-between border-b border-white/10">
+        <button
+          onClick={onBackToGateway}
+          className="flex items-center gap-2.5 text-left cursor-pointer overflow-hidden"
+        >
+          <div className="w-8 h-8 rounded-xl bg-[#174C3C] border border-[#D6AD60]/40 text-[#D6AD60] flex items-center justify-center shrink-0">
+            <Building2 className="w-4 h-4" />
+          </div>
+          {!sidebarCollapsed && (
+            <div className="truncate">
+              <span className="font-serif-editorial font-bold text-base block leading-tight text-[#F8F5ED]">
+                Vidyut Ops
+              </span>
+              <span className="text-[10px] text-[#D6AD60] uppercase tracking-wider font-semibold">
+                Provider Command
+              </span>
+            </div>
+          )}
+        </button>
+        <button
+          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+          className="hidden lg:flex p-1.5 rounded-lg text-[#DCE8DA]/70 hover:bg-white/10 cursor-pointer"
+        >
+          {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-2.5">
+        {sidebarGroups.map((grp) => {
+          const isOpen = sidebarCollapsed || openGroups[grp.name];
+          return (
+            <div key={grp.name} className="space-y-0.5">
+              {!sidebarCollapsed && (
+                <button
+                  onClick={() =>
+                    setOpenGroups((prev) => ({ ...prev, [grp.name]: !prev[grp.name] }))
+                  }
+                  className="w-full px-2.5 py-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.14em] text-[#DCE8DA]/55 hover:text-[#D6AD60] cursor-pointer"
+                >
+                  <span>{grp.name}</span>
+                  <ChevronDown
+                    className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              )}
+              {isOpen &&
+                grp.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = section === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setSection(item.id);
+                        setPage(1);
+                        setMobileMenuOpen(false);
+                      }}
+                      title={sidebarCollapsed ? item.label : undefined}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                        active
+                          ? 'bg-[#174C3C] text-[#F8F5ED] shadow-xs border border-[#239B75]/40'
+                          : 'text-[#DCE8DA]/80 hover:bg-white/8 hover:text-white'
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#D6AD60]' : ''}`} />
+                      {!sidebarCollapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+                      {!sidebarCollapsed && item.badge ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#783D4B] text-[#F8F5ED] text-[10px] font-bold">
+                          {item.badge}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="p-3 border-t border-white/10">
+        <button
+          onClick={() => {
+            setProviderToken(null);
+            onLogout();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#DCE8DA]/75 hover:bg-[#783D4B] hover:text-white transition cursor-pointer"
+        >
+          <LogOut className="w-4 h-4 shrink-0" />
+          {!sidebarCollapsed && <span>Sign Out</span>}
+        </button>
+      </div>
+    </div>
+  );
+
+  const isOpsSection = section.startsWith('ops-');
+  const isIntelligenceOrAdmin =
+    section.startsWith('ai-') || section.startsWith('admin-') || section === 'geo-area';
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col">
-      {/* Department Command Header */}
-      <header className="bg-slate-950 text-white border-b border-slate-800 sticky top-0 z-30">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap justify-between items-center gap-3">
+    <div className="min-h-screen bg-[#F8F5ED] text-[#242824] flex">
+      {/* Desktop Sidebar */}
+      <aside
+        className={`hidden lg:block shrink-0 transition-all duration-300 sticky top-0 h-screen ${
+          sidebarCollapsed ? 'w-18' : 'w-64'
+        }`}
+      >
+        {renderSidebar()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="w-64 h-full shadow-2xl">{renderSidebar()}</div>
+          <div
+            className="flex-1 bg-[#242824]/50 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* Main Operations Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Clean Top Header */}
+        <header className="h-16 bg-[#F8F5ED]/95 backdrop-blur-sm border-b border-[#EFE9DC] px-4 sm:px-8 flex items-center justify-between sticky top-0 z-20">
           <div className="flex items-center gap-3">
             <button
-              onClick={onBackToGateway}
-              className="w-9 h-9 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center cursor-pointer"
-              title="Portal Gateway"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-xl bg-[#EFE9DC] text-[#174C3C] cursor-pointer"
             >
-              <Building2 className="w-5 h-5" />
+              <Menu className="w-5 h-5" />
             </button>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-sm sm:text-base tracking-tight">
-                  DISCOM Operations &amp; Receiver Command Center
-                </span>
-                <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold uppercase">
-                  {employee?.role}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                {employee?.name} ({employee?.employee_id}) · {employee?.division}
-                {employee?.office_name ? ` · ${employee.office_name}` : ''}
-              </p>
+              <div className="text-xs font-semibold text-[#242824]/60">{todayLabel}</div>
             </div>
           </div>
 
-          <nav className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-3">
             <button
-              onClick={() => setTab('dashboard')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                tab === 'dashboard'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
+              onClick={() => setSection('ai-safety')}
+              className="relative p-2 rounded-xl bg-[#EFE9DC] hover:bg-[#DCE8DA] text-[#174C3C] cursor-pointer"
+              title="Safety & Risk Alerts"
             >
-              <BarChart3 className="w-4 h-4" />
-              <span>Dashboard &amp; Analytics</span>
-            </button>
-            <button
-              onClick={() => setTab('complaints')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                tab === 'complaints'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <ListFilter className="w-4 h-4" />
-              <span>Complaint Management</span>
-              {stats.needs_verification_count > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px]">
-                  {stats.needs_verification_count}
+              <Bell className="w-4 h-4" />
+              {(stats.safety_critical_complaints || 0) > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#783D4B] text-[#F8F5ED] text-[10px] font-bold flex items-center justify-center">
+                  {stats.safety_critical_complaints}
                 </span>
               )}
             </button>
             <button
-              onClick={() => setTab('map')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                tab === 'map'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <MapIcon className="w-4 h-4" />
-              <span>GIS Fault Map &amp; Clusters</span>
-            </button>
-            <button
-              onClick={() => setTab('rules')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                tab === 'rules'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Settings className="w-4 h-4" />
-              <span>Regulatory SLA Rules</span>
-            </button>
-            <button
               onClick={refreshAll}
-              className="p-2 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer"
-              title="Refresh Live Data"
+              className="p-2 rounded-xl bg-[#EFE9DC] hover:bg-[#DCE8DA] text-[#174C3C] cursor-pointer"
+              title="Refresh Data"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
-            <button
-              onClick={() => {
-                setProviderToken(null);
-                onLogout();
-              }}
-              className="p-2 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-red-400 cursor-pointer"
-              title="Sign Out"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </nav>
-        </div>
-      </header>
-
-      <main className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-6 flex-1 space-y-6">
-        {/* ========================================================= */}
-        {/* TAB 1: MAIN OPERATIONAL DASHBOARD & ANALYTICS             */}
-        {/* ========================================================= */}
-        {tab === 'dashboard' && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap justify-between items-center gap-3">
-              <div>
-                <h1 className="text-xl font-extrabold text-slate-900">
-                  Real-Time Grievance &amp; SLA Operations Overview
-                </h1>
-                <p className="text-xs text-slate-500">
-                  All statistics and charts reflect live database records—zero synthetic accuracy metrics.
-                </p>
+            <div className="hidden sm:flex items-center gap-2.5 pl-3 border-l border-[#EFE9DC]">
+              <div className="text-right leading-tight">
+                <div className="text-xs font-bold text-[#174C3C]">{employee?.name}</div>
+                <div className="text-[10px] text-[#242824]/60 uppercase font-semibold">
+                  {employee?.role} · {employee?.division}
+                </div>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="font-semibold text-slate-600">Division Scope:</span>
+              <div className="w-8 h-8 rounded-full bg-[#174C3C] text-[#D6AD60] font-bold text-xs flex items-center justify-center">
+                {(employee?.name || 'E').slice(0, 2).toUpperCase()}
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-7">
+          {/* ========================================================= */}
+          {/* 1. FOCUSED PROVIDER DASHBOARD HOMEPAGE                    */}
+          {/* ========================================================= */}
+          {section === 'dashboard' && (
+            <div className="space-y-6 animate-fade-up">
+              <div className="flex flex-wrap justify-between items-end gap-4">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#239B75]">
+                    Operations Command
+                  </span>
+                  <h1 className="heading-editorial text-3xl sm:text-4xl text-[#174C3C] mt-0.5">
+                    Welcome, {employee?.name}
+                  </h1>
+                </div>
                 <select
                   value={dashDivision}
                   onChange={(e) => setDashDivision(e.target.value)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                  className="px-3.5 py-2 text-xs font-semibold bg-white border border-[#EFE9DC] rounded-xl text-[#174C3C]"
                 >
                   <option value="ALL">All Service Divisions</option>
                   <option value="Bhubaneswar Central">Bhubaneswar Central</option>
@@ -351,598 +601,321 @@ export const ProviderPortal: React.FC<ProviderPortalProps> = ({
                   <option value="Puri Coastal">Puri Coastal</option>
                 </select>
               </div>
-            </div>
 
-            {/* 9 Real-Time Operational KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-3">
-              <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-                <div className="text-[10px] font-bold uppercase text-slate-500">Total Received</div>
-                <div className="text-2xl font-extrabold text-slate-900 mt-1">
-                  {stats.total_complaints ?? '—'}
-                </div>
-              </div>
-              <div className="bg-white rounded-xl border border-blue-200 p-3.5">
-                <div className="text-[10px] font-bold uppercase text-blue-700">New Intake</div>
-                <div className="text-2xl font-extrabold text-blue-700 mt-1">
-                  {stats.new_complaints ?? '—'}
-                </div>
-              </div>
-              <div className="bg-white rounded-xl border border-amber-200 p-3.5">
-                <div className="text-[10px] font-bold uppercase text-amber-700">Pending</div>
-                <div className="text-2xl font-extrabold text-amber-600 mt-1">
-                  {stats.pending_complaints ?? '—'}
-                </div>
-              </div>
-              <div className="bg-white rounded-xl border border-indigo-200 p-3.5">
-                <div className="text-[10px] font-bold uppercase text-indigo-700">Investigating</div>
-                <div className="text-2xl font-extrabold text-indigo-700 mt-1">
-                  {stats.under_investigation ?? '—'}
-                </div>
-              </div>
-              <div className="bg-white rounded-xl border border-emerald-200 p-3.5">
-                <div className="text-[10px] font-bold uppercase text-emerald-700">Resolved</div>
-                <div className="text-2xl font-extrabold text-emerald-600 mt-1">
-                  {stats.resolved_complaints ?? '—'}
-                </div>
-              </div>
-              <div className="bg-white rounded-xl border-2 border-red-300 p-3.5">
-                <div className="text-[10px] font-bold uppercase text-red-700">Overdue SLA</div>
-                <div className="text-2xl font-extrabold text-red-600 mt-1">
-                  {stats.overdue_complaints ?? '—'}
-                </div>
-              </div>
-              <div className="bg-white rounded-xl border border-orange-300 p-3.5">
-                <div className="text-[10px] font-bold uppercase text-orange-700">High Priority</div>
-                <div className="text-2xl font-extrabold text-orange-600 mt-1">
-                  {stats.high_priority_complaints ?? '—'}
-                </div>
-              </div>
-              <div className="bg-red-600 text-white rounded-xl p-3.5 shadow-sm">
-                <div className="text-[10px] font-bold uppercase text-red-100">Safety-Critical</div>
-                <div className="text-2xl font-extrabold mt-1">
-                  {stats.safety_critical_complaints ?? '—'}
-                </div>
-              </div>
-              <div className="bg-amber-50 rounded-xl border border-amber-400 p-3.5">
-                <div className="text-[10px] font-bold uppercase text-amber-900">Deadline Risk</div>
-                <div className="text-2xl font-extrabold text-amber-800 mt-1">
-                  {stats.at_risk_complaints ?? '—'}
-                </div>
-              </div>
-            </div>
-
-            {/* Active Safety, Overdue & SLA Breach Risk Alerts */}
-            {dashData?.alerts?.length > 0 && (
-              <div className="bg-white rounded-2xl border border-red-200 p-5">
-                <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
-                  <div className="flex items-center gap-2 text-sm font-extrabold text-red-800">
-                    <ShieldAlert className="w-5 h-5 text-red-600" />
-                    <span>Proactive Safety Escalations &amp; Deadline Violation Alerts</span>
+              {/* Compact 4-Card Operational Summary */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl border border-[#EFE9DC] p-5">
+                  <div className="text-[11px] font-bold uppercase text-[#242824]/55">Total Complaints</div>
+                  <div className="text-3xl font-extrabold text-[#174C3C] mt-1">
+                    <CountUp value={stats.total_complaints ?? 0} />
                   </div>
-                  {stats.needs_verification_count > 0 && (
+                </div>
+                <div className="bg-white rounded-2xl border border-[#D6AD60]/50 p-5">
+                  <div className="text-[11px] font-bold uppercase text-[#C96F50]">New Complaints</div>
+                  <div className="text-3xl font-extrabold text-[#C96F50] mt-1">
+                    <CountUp value={stats.new_complaints ?? 0} />
+                  </div>
+                </div>
+                <div className="bg-[#EFE9DC]/70 rounded-2xl border border-[#D6AD60]/50 p-5">
+                  <div className="text-[11px] font-bold uppercase text-[#242824]/70">Pending Action</div>
+                  <div className="text-3xl font-extrabold text-[#242824] mt-1">
+                    <CountUp value={stats.pending_complaints ?? 0} />
+                  </div>
+                </div>
+                <div className="bg-[#DCE8DA]/70 rounded-2xl border border-[#239B75]/30 p-5">
+                  <div className="text-[11px] font-bold uppercase text-[#174C3C]">Resolved</div>
+                  <div className="text-3xl font-extrabold text-[#239B75] mt-1">
+                    <CountUp value={stats.resolved_complaints ?? 0} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Critical Safety & At-Risk Highlights */}
+              <div className="grid lg:grid-cols-2 gap-6">
+                <div className="bg-white rounded-3xl border border-[#783D4B]/30 p-5 space-y-3">
+                  <div className="flex justify-between items-center">
+                    <h2 className="heading-editorial text-xl text-[#783D4B] flex items-center gap-2">
+                      <ShieldAlert className="w-5 h-5" /> Critical Safety Alerts
+                    </h2>
                     <button
-                      onClick={() => {
-                        setFNeedsVerif(true);
-                        setTab('complaints');
-                      }}
-                      className="px-3 py-1 rounded-lg bg-amber-100 text-amber-950 text-xs font-bold hover:bg-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
+                      onClick={() => setSection('ai-safety')}
+                      className="text-xs font-bold text-[#783D4B] hover:underline cursor-pointer"
                     >
-                      <BrainCircuit className="w-3.5 h-3.5" />
-                      <span>
-                        {stats.needs_verification_count} Uncertain / Safety AI Classifications Awaiting Officer Verification
-                      </span>
+                      Open Monitor →
                     </button>
+                  </div>
+                  {(dashData?.alerts || []).filter((a: any) => a.type === 'safety').length === 0 ? (
+                    <p className="text-xs text-[#242824]/60 py-4">No active safety alerts.</p>
+                  ) : (
+                    (dashData?.alerts || [])
+                      .filter((a: any) => a.type === 'safety')
+                      .slice(0, 3)
+                      .map((al: any, i: number) => (
+                        <div
+                          key={i}
+                          onClick={() => setActiveTicketId(al.ticket_id)}
+                          className="p-3.5 rounded-2xl bg-[#783D4B] text-[#F8F5ED] text-xs cursor-pointer hover:opacity-95 transition"
+                        >
+                          <div className="font-bold text-[#D6AD60]">{al.title}</div>
+                          <div className="mt-0.5 text-[#F8F5ED]/90">{al.detail}</div>
+                        </div>
+                      ))
                   )}
                 </div>
 
-                <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {dashData.alerts.map((al: any, i: number) => (
-                    <div
-                      key={i}
-                      onClick={() => setActiveTicketId(al.ticket_id)}
-                      className={`p-3 rounded-xl border cursor-pointer transition hover:shadow-sm ${
-                        al.severity === 'critical'
-                          ? 'bg-red-50 border-red-400 text-red-950'
-                          : al.severity === 'high'
-                          ? 'bg-orange-50 border-orange-300 text-orange-950'
-                          : 'bg-amber-50 border-amber-300 text-amber-950'
-                      }`}
+                <div className="bg-white rounded-3xl border border-[#C96F50]/30 p-5 space-y-3">
+                  <div className="flex justify-between items-center">
+                    <h2 className="heading-editorial text-xl text-[#C96F50] flex items-center gap-2">
+                      <AlertTriangle className="w-5 h-5" /> At Risk of Missing Deadlines
+                    </h2>
+                    <button
+                      onClick={() => setSection('ai-risk')}
+                      className="text-xs font-bold text-[#C96F50] hover:underline cursor-pointer"
                     >
-                      <div className="flex justify-between items-center text-xs font-extrabold">
-                        <span>{al.title}</span>
-                        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-white/70">
-                          {al.division}
-                        </span>
-                      </div>
-                      <p className="text-xs mt-1 line-clamp-2">{al.detail}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Resolution Performance Card + Trends Chart */}
-            <div className="grid lg:grid-cols-3 gap-6">
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between">
-                <div>
-                  <h2 className="text-sm font-bold uppercase text-slate-500 mb-4">
-                    Resolution &amp; SLA Deadline Performance
-                  </h2>
-                  <div className="space-y-4">
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-xs text-slate-500 font-semibold">
-                        Average Actual Resolution Time
-                      </div>
-                      <div className="text-3xl font-extrabold text-slate-900 mt-1">
-                        {perf.avg_resolution_hours !== null && perf.avg_resolution_hours !== undefined
-                          ? `${perf.avg_resolution_hours} hrs`
-                          : 'No resolved logs yet'}
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-1">
-                        Computed across {perf.resolved_sample_count ?? 0} resolved complaint(s)
-                      </div>
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
-                      <div className="text-xs text-emerald-800 font-semibold">
-                        Resolved Within Official Regulatory Deadline
-                      </div>
-                      <div className="text-3xl font-extrabold text-emerald-700 mt-1">
-                        {perf.sla_compliance_pct !== null && perf.sla_compliance_pct !== undefined
-                          ? `${perf.sla_compliance_pct}%`
-                          : 'N/A'}
-                      </div>
-                      <div className="w-full h-2.5 bg-emerald-200 rounded-full mt-2 overflow-hidden">
-                        <div
-                          className="h-full bg-emerald-600 rounded-full"
-                          style={{ width: `${perf.sla_compliance_pct || 0}%` }}
-                        />
-                      </div>
-                    </div>
+                      Risk Analysis →
+                    </button>
                   </div>
+                  {(dashData?.alerts || []).filter((a: any) => a.type !== 'safety').length === 0 ? (
+                    <p className="text-xs text-[#242824]/60 py-4">No imminent deadline risks.</p>
+                  ) : (
+                    (dashData?.alerts || [])
+                      .filter((a: any) => a.type !== 'safety')
+                      .slice(0, 3)
+                      .map((al: any, i: number) => (
+                        <div
+                          key={i}
+                          onClick={() => setActiveTicketId(al.ticket_id)}
+                          className="p-3.5 rounded-2xl bg-[#EFE9DC] border border-[#C96F50]/40 text-xs cursor-pointer hover:bg-[#DCE8DA]/40 transition"
+                        >
+                          <div className="font-bold text-[#783D4B]">{al.title}</div>
+                          <div className="mt-0.5 text-[#242824]/80">{al.detail}</div>
+                        </div>
+                      ))
+                  )}
                 </div>
-
-                <p className="text-[11px] text-slate-400 mt-4">
-                  Metrics reflect actual database timestamps (`resolved_at` vs `official_deadline_at`).
-                </p>
               </div>
 
-              {/* Complaint Intake vs Resolution Trend Chart */}
-              <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5">
-                <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
-                  <h2 className="text-sm font-bold uppercase text-slate-500">
-                    Complaint Intake vs. Resolution Trends
-                  </h2>
-                  <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs">
-                    {(['daily', 'weekly', 'monthly'] as const).map((tr) => (
-                      <button
-                        key={tr}
-                        onClick={() => setTrendRange(tr)}
-                        className={`px-2.5 py-1 rounded-md font-semibold capitalize cursor-pointer ${
-                          trendRange === tr
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:bg-slate-100'
-                        }`}
+              {/* Recent Incoming Complaints + Resolution Overview */}
+              <div className="grid lg:grid-cols-3 gap-6">
+                <div className="lg:col-span-2 bg-white rounded-3xl border border-[#EFE9DC] p-5">
+                  <div className="flex justify-between items-center mb-4">
+                    <h2 className="heading-editorial text-xl text-[#174C3C]">
+                      Recent Incoming Complaints
+                    </h2>
+                    <button
+                      onClick={() => setSection('ops-all')}
+                      className="text-xs font-bold text-[#174C3C] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      Manage All <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="divide-y divide-[#EFE9DC]">
+                    {complaints.slice(0, 5).map((c) => (
+                      <div
+                        key={c.ticket_id}
+                        onClick={() => setActiveTicketId(c.ticket_id)}
+                        className="py-3 flex flex-wrap justify-between items-center gap-3 hover:bg-[#F8F5ED] px-2 -mx-2 rounded-xl cursor-pointer"
                       >
-                        {tr}
-                      </button>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-[#174C3C]">
+                              {c.ticket_id}
+                            </span>
+                            <span className="text-xs font-semibold">{c.final_category}</span>
+                          </div>
+                          <div className="text-[11px] text-[#242824]/60 truncate max-w-md">
+                            {c.problem_division} · {c.problem_address}
+                          </div>
+                        </div>
+                        {renderStatusPill(c)}
+                      </div>
                     ))}
                   </div>
                 </div>
+
+                <div className="bg-white rounded-3xl border border-[#EFE9DC] p-5 flex flex-col justify-between space-y-4">
+                  <div>
+                    <h2 className="heading-editorial text-xl text-[#174C3C] mb-3">
+                      Resolution Overview
+                    </h2>
+                    <div className="space-y-3 text-xs">
+                      <div className="p-3.5 rounded-2xl bg-[#F8F5ED]">
+                        <div className="text-[#242824]/60 font-semibold">Avg. Resolution Time</div>
+                        <div className="text-2xl font-extrabold text-[#174C3C] mt-0.5">
+                          {perf.avg_resolution_hours ?? 'N/A'} hrs
+                        </div>
+                      </div>
+                      <div className="p-3.5 rounded-2xl bg-[#DCE8DA]/60">
+                        <div className="text-[#174C3C] font-semibold">Within Official SLA</div>
+                        <div className="text-2xl font-extrabold text-[#239B75] mt-0.5">
+                          {perf.sla_compliance_pct ?? 'N/A'}%
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setSection('analytics')}
+                    className="w-full py-2.5 rounded-xl bg-[#EFE9DC] hover:bg-[#DCE8DA] text-[#174C3C] text-xs font-bold cursor-pointer"
+                  >
+                    Open Detailed Analytics →
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 2. DEDICATED ANALYTICS PAGE                               */}
+          {/* ========================================================= */}
+          {section === 'analytics' && (
+            <div className="space-y-6 animate-fade-up">
+              <div className="flex flex-wrap justify-between items-center gap-3">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#239B75]">
+                    Overview · Analytics
+                  </span>
+                  <h1 className="heading-editorial text-3xl text-[#174C3C] mt-0.5">
+                    Trends &amp; Resolution Performance
+                  </h1>
+                </div>
+                <div className="inline-flex rounded-xl bg-white border border-[#EFE9DC] p-1 text-xs">
+                  {(['daily', 'weekly', 'monthly'] as const).map((tr) => (
+                    <button
+                      key={tr}
+                      onClick={() => setTrendRange(tr)}
+                      className={`px-3 py-1 rounded-lg font-bold capitalize cursor-pointer ${
+                        trendRange === tr ? 'bg-[#174C3C] text-[#F8F5ED]' : 'text-[#242824]/70'
+                      }`}
+                    >
+                      {tr}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6">
+                <h2 className="text-xs font-bold uppercase text-[#242824]/60 mb-4">
+                  Complaints Received vs. Resolved ({trendRange})
+                </h2>
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={dashData?.charts?.trends?.[trendRange] || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <CartesianGrid strokeDasharray="3 3" stroke="#EFE9DC" />
                       <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                       <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                       <Tooltip />
-                      <Legend wrapperStyle={{ fontSize: 12 }} />
-                      <Area
-                        type="monotone"
-                        dataKey="received"
-                        name="Complaints Received"
-                        stroke="#1d4ed8"
-                        fill="#93c5fd"
-                        fillOpacity={0.45}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="resolved"
-                        name="Complaints Resolved"
-                        stroke="#15803d"
-                        fill="#86efac"
-                        fillOpacity={0.45}
-                      />
+                      <Legend />
+                      <Area type="monotone" dataKey="received" name="Received" stroke="#C96F50" fill="#C96F50" fillOpacity={0.22} />
+                      <Area type="monotone" dataKey="resolved" name="Resolved" stroke="#174C3C" fill="#239B75" fillOpacity={0.28} />
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
               </div>
-            </div>
 
-            {/* Category & Geographical Division Charts */}
-            <div className="grid lg:grid-cols-2 gap-6">
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                <h2 className="text-sm font-bold uppercase text-slate-500 mb-4">
-                  Complaints by Regulatory Category
-                </h2>
-                <div className="h-72">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      layout="vertical"
-                      data={dashData?.charts?.by_category || []}
-                      margin={{ left: 30, right: 16 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <YAxis
-                        type="category"
-                        dataKey="category"
-                        width={165}
-                        tick={{ fontSize: 11 }}
-                      />
-                      <Tooltip />
-                      <Bar dataKey="count" name="Complaints" fill="#1e3a8a" radius={[0, 6, 6, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                <h2 className="text-sm font-bold uppercase text-slate-500 mb-4">
-                  Complaints by Geographical Service Division
-                </h2>
-                <div className="h-72">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={dashData?.charts?.by_division || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="division" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="count" name="Complaints" fill="#d97706" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ========================================================= */}
-        {/* TAB 2: SEARCHABLE & FILTERABLE COMPLAINT MANAGEMENT TABLE */}
-        {/* ========================================================= */}
-        {tab === 'complaints' && (
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-            <div className="flex flex-wrap justify-between items-center gap-3">
-              <div>
-                <h1 className="text-lg font-extrabold text-slate-900">
-                  Incoming Complaints &amp; SLA Triage Queue
-                </h1>
-                <p className="text-xs text-slate-500">
-                  Click any complaint row to verify AI classification, reassign office/technician, upload inspection reports, or resolve.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <label className="inline-flex items-center gap-1.5 font-semibold text-amber-900 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={fNeedsVerif}
-                    onChange={(e) => setFNeedsVerif(e.target.checked)}
-                  />
-                  <span>Needs Officer AI Verification</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={fOnlyMine}
-                    onChange={(e) => setFOnlyMine(e.target.checked)}
-                  />
-                  <span>Assigned to Me</span>
-                </label>
-              </div>
-            </div>
-
-            {/* Multi-Filter Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
-              <div className="col-span-2 relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search Ticket ID, Consumer ID, location..."
-                  className="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-
-              <select
-                value={fCategory}
-                onChange={(e) => setFCategory(e.target.value)}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="ALL">All Categories</option>
-                {REGULATORY_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={fDivision}
-                onChange={(e) => setFDivision(e.target.value)}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="ALL">All Divisions</option>
-                <option value="Bhubaneswar Central">Bhubaneswar Central</option>
-                <option value="Cuttack City">Cuttack City</option>
-                <option value="Khordha Rural">Khordha Rural</option>
-                <option value="Puri Coastal">Puri Coastal</option>
-              </select>
-
-              <select
-                value={fConsumerCat}
-                onChange={(e) => setFConsumerCat(e.target.value)}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="ALL">All Consumer Types</option>
-                <option value="Domestic">Domestic</option>
-                <option value="Commercial">Commercial</option>
-                <option value="Industrial">Industrial</option>
-                <option value="Agricultural">Agricultural</option>
-                <option value="Institutional / Essential Services">Institutional</option>
-              </select>
-
-              <select
-                value={fPriority}
-                onChange={(e) => setFPriority(e.target.value)}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="ALL">All Priorities</option>
-                <option value="Critical / Safety">Critical / Safety</option>
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-                <option value="Low">Low</option>
-              </select>
-
-              <select
-                value={fStatus}
-                onChange={(e) => setFStatus(e.target.value)}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="Submitted">Submitted</option>
-                <option value="AI Classified">AI Classified</option>
-                <option value="Assigned to Office">Assigned to Office</option>
-                <option value="Under Investigation">Under Investigation</option>
-                <option value="Technician Assigned">Technician Assigned</option>
-                <option value="Resolved">Resolved</option>
-                <option value="Reopened">Reopened</option>
-              </select>
-
-              <select
-                value={fRisk}
-                onChange={(e) => setFRisk(e.target.value)}
-                className="px-2.5 py-2 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="ALL">All Risk Tiers</option>
-                <option value="Critical / Safety Priority">Critical / Safety Priority</option>
-                <option value="High Risk">High Risk</option>
-                <option value="Medium Risk">Medium Risk</option>
-                <option value="Low Risk">Low Risk</option>
-                <option value="OVERDUE">Already Overdue</option>
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-              <span>Registration Date:</span>
-              <input
-                type="date"
-                value={fDateFrom}
-                onChange={(e) => setFDateFrom(e.target.value)}
-                className="px-2.5 py-1 border border-slate-300 rounded-lg"
-              />
-              <span>to</span>
-              <input
-                type="date"
-                value={fDateTo}
-                onChange={(e) => setFDateTo(e.target.value)}
-                className="px-2.5 py-1 border border-slate-300 rounded-lg"
-              />
-              {(q ||
-                fCategory !== 'ALL' ||
-                fDivision !== 'ALL' ||
-                fConsumerCat !== 'ALL' ||
-                fPriority !== 'ALL' ||
-                fStatus !== 'ALL' ||
-                fRisk !== 'ALL' ||
-                fDateFrom ||
-                fDateTo ||
-                fNeedsVerif) && (
-                <button
-                  onClick={() => {
-                    setQ('');
-                    setFCategory('ALL');
-                    setFDivision('ALL');
-                    setFConsumerCat('ALL');
-                    setFPriority('ALL');
-                    setFStatus('ALL');
-                    setFRisk('ALL');
-                    setFDateFrom('');
-                    setFDateTo('');
-                    setFNeedsVerif(false);
-                  }}
-                  className="text-blue-700 font-bold hover:underline cursor-pointer"
-                >
-                  Clear All Filters
-                </button>
-              )}
-              <span className="ml-auto font-semibold text-slate-500">
-                Showing {complaints.length} complaint(s)
-              </span>
-            </div>
-
-            {/* 12-Column Operational Table */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b-2 border-slate-200 text-slate-500 uppercase text-[11px]">
-                    <th className="py-2.5 pr-3">Complaint ID</th>
-                    <th className="py-2.5 pr-3">Consumer ID</th>
-                    <th className="py-2.5 pr-3">Category</th>
-                    <th className="py-2.5 pr-3">Consumer Type</th>
-                    <th className="py-2.5 pr-3">Problem Location</th>
-                    <th className="py-2.5 pr-3">Registered</th>
-                    <th className="py-2.5 pr-3">Priority</th>
-                    <th className="py-2.5 pr-3">Assigned Office</th>
-                    <th className="py-2.5 pr-3">Est. Res.</th>
-                    <th className="py-2.5 pr-3">Official SLA</th>
-                    <th className="py-2.5 pr-3">Risk Status</th>
-                    <th className="py-2.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {loadingTable ? (
-                    <tr>
-                      <td colSpan={12} className="py-10 text-center text-slate-400">
-                        Loading complaint records...
-                      </td>
-                    </tr>
-                  ) : complaints.length === 0 ? (
-                    <tr>
-                      <td colSpan={12} className="py-10 text-center text-slate-400">
-                        No complaints match the current filters.
-                      </td>
-                    </tr>
-                  ) : (
-                    complaints.map((c) => (
-                      <tr
-                        key={c.ticket_id}
-                        onClick={() => setActiveTicketId(c.ticket_id)}
-                        className={`cursor-pointer transition ${
-                          c.is_safety_critical && c.current_status !== 'Resolved'
-                            ? 'bg-red-50/70 hover:bg-red-100/70'
-                            : c.is_overdue && c.current_status !== 'Resolved'
-                            ? 'bg-orange-50/50 hover:bg-orange-100/50'
-                            : 'hover:bg-slate-50'
-                        }`}
+              <div className="grid lg:grid-cols-2 gap-6">
+                <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6">
+                  <h2 className="text-xs font-bold uppercase text-[#242824]/60 mb-4">
+                    Complaints by Regulatory Category
+                  </h2>
+                  <div className="h-72">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        layout="vertical"
+                        data={dashData?.charts?.by_category || []}
+                        margin={{ left: 24, right: 16 }}
                       >
-                        <td className="py-3 pr-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                          {c.ticket_id}
-                          {c.needs_manual_verification && !c.human_confirmed_category ? (
-                            <span
-                              className="ml-1 inline-block w-2 h-2 rounded-full bg-amber-500"
-                              title="Needs Officer AI Verification"
-                            />
-                          ) : null}
-                        </td>
-                        <td className="py-3 pr-3 font-mono text-slate-600 whitespace-nowrap">
-                          {c.consumer_account_id}
-                        </td>
-                        <td className="py-3 pr-3 font-semibold text-slate-800">
-                          {c.final_category}
-                        </td>
-                        <td className="py-3 pr-3 text-slate-600">{c.consumer_category}</td>
-                        <td className="py-3 pr-3 text-slate-700 max-w-[190px] truncate">
-                          <span className="font-medium">{c.problem_division}:</span> {c.problem_address}
-                        </td>
-                        <td className="py-3 pr-3 text-slate-500 whitespace-nowrap">
-                          {formatDateTime(c.registered_at)}
-                        </td>
-                        <td className="py-3 pr-3 whitespace-nowrap">
-                          <span
-                            className={`px-2 py-0.5 rounded font-bold text-[10px] ${
-                              c.priority === 'Critical / Safety'
-                                ? 'bg-red-600 text-white'
-                                : c.priority === 'High'
-                                ? 'bg-orange-100 text-orange-900'
-                                : c.priority === 'Medium'
-                                ? 'bg-amber-100 text-amber-900'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {c.priority}
-                          </span>
-                        </td>
-                        <td className="py-3 pr-3 text-slate-700 max-w-[160px] truncate">
-                          {c.assigned_office_name || 'Unassigned'}
-                        </td>
-                        <td className="py-3 pr-3 font-mono text-blue-800 whitespace-nowrap">
-                          ~{c.predicted_resolution_hours}h
-                        </td>
-                        <td className="py-3 pr-3 whitespace-nowrap">
-                          <div className="font-mono font-bold text-slate-800">
-                            {c.official_sla_hours}h
-                          </div>
-                          {c.current_status !== 'Resolved' && (
-                            <div
-                              className={`text-[10px] font-semibold ${
-                                c.is_overdue ? 'text-red-700' : 'text-slate-500'
-                              }`}
-                            >
-                              {c.is_overdue
-                                ? `+${Math.abs(c.remaining_hours_to_deadline)}h late`
-                                : `${c.remaining_hours_to_deadline}h left`}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 pr-3 whitespace-nowrap">
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                              c.live_risk_category === 'Critical / Safety Priority'
-                                ? 'bg-red-100 text-red-900 border border-red-300'
-                                : c.live_risk_category === 'High Risk'
-                                ? 'bg-orange-100 text-orange-900'
-                                : c.live_risk_category === 'Medium Risk'
-                                ? 'bg-amber-100 text-amber-900'
-                                : 'bg-emerald-50 text-emerald-800'
-                            }`}
-                          >
-                            {c.live_risk_category}
-                          </span>
-                        </td>
-                        <td className="py-3 whitespace-nowrap">
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-semibold text-[10px] ${
-                              c.current_status === 'Resolved'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-100 text-slate-800'
-                            }`}
-                          >
-                            {c.current_status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EFE9DC" />
+                        <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <YAxis type="category" dataKey="category" width={160} tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar dataKey="count" name="Complaints" fill="#174C3C" radius={[0, 6, 6, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
 
-        {/* ========================================================= */}
-        {/* TAB 3: GEOGRAPHICAL GIS VISUALIZATION & OUTAGE CLUSTERS   */}
-        {/* ========================================================= */}
-        {tab === 'map' && (
-          <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap justify-between items-center gap-3">
-              <div>
-                <h1 className="text-lg font-extrabold text-slate-900">
-                  Geographical Fault Visualization &amp; Recurring Outage Cluster Map
-                </h1>
-                <p className="text-xs text-slate-500">
-                  Markers plot the <strong>Actual Electricity Problem Location</strong> (never the consumer's remote physical GPS).
-                </p>
+                <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6">
+                  <h2 className="text-xs font-bold uppercase text-[#242824]/60 mb-4">
+                    Complaints by Division
+                  </h2>
+                  <div className="h-72">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={dashData?.charts?.by_division || []}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EFE9DC" />
+                        <XAxis dataKey="division" tick={{ fontSize: 11 }} />
+                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar dataKey="count" name="Complaints" fill="#C96F50" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* 3. COMPLAINT MANAGEMENT TABLE (SORT + FILTER + PAGINATION)*/}
+          {/* ========================================================= */}
+          {isOpsSection && (
+            <div className="bg-white rounded-3xl border border-[#EFE9DC] p-6 space-y-5 animate-fade-up">
+              <div className="flex flex-wrap justify-between items-center gap-3">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#239B75]">
+                    Complaint Operations
+                  </span>
+                  <h1 className="heading-editorial text-3xl text-[#174C3C] mt-0.5">
+                    {section === 'ops-new'
+                      ? 'New Incoming Complaints'
+                      : section === 'ops-pending'
+                      ? 'Pending Complaints'
+                      : section === 'ops-assigned'
+                      ? 'Assigned Complaints'
+                      : section === 'ops-resolved'
+                      ? 'Resolved Complaints'
+                      : 'All Complaints Directory'}
+                  </h1>
+                </div>
+                <span className="text-xs font-semibold text-[#242824]/60">
+                  {filteredOpsComplaints.length} record(s)
+                </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              {/* Search & Filter Controls */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                <div className="col-span-2 relative">
+                  <Search className="w-3.5 h-3.5 text-[#242824]/45 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={q}
+                    onChange={(e) => {
+                      setQ(e.target.value);
+                      setPage(1);
+                    }}
+                    placeholder="Search Ticket, Consumer ID, address..."
+                    className="w-full pl-8 pr-3 py-2 bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                  />
+                </div>
                 <select
-                  value={mapDivision}
+                  value={fCategory}
                   onChange={(e) => {
-                    setMapDivision(e.target.value);
-                    setFocusCoords(null);
+                    setFCategory(e.target.value);
+                    setPage(1);
                   }}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold"
+                  className="px-2.5 py-2 bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                >
+                  <option value="ALL">All Categories</option>
+                  {REGULATORY_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                <select
+                  value={fDivision}
+                  onChange={(e) => {
+                    setFDivision(e.target.value);
+                    setPage(1);
+                  }}
+                  className="px-2.5 py-2 bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
                 >
                   <option value="ALL">All Divisions</option>
                   <option value="Bhubaneswar Central">Bhubaneswar Central</option>
@@ -950,274 +923,259 @@ export const ProviderPortal: React.FC<ProviderPortalProps> = ({
                   <option value="Khordha Rural">Khordha Rural</option>
                   <option value="Puri Coastal">Puri Coastal</option>
                 </select>
-
                 <select
-                  value={mapCategory}
+                  value={fPriority}
                   onChange={(e) => {
-                    setMapCategory(e.target.value);
-                    setFocusCoords(null);
+                    setFPriority(e.target.value);
+                    setPage(1);
                   }}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="px-2.5 py-2 bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
                 >
-                  <option value="ALL">All Categories</option>
-                  {REGULATORY_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
+                  <option value="ALL">All Priorities</option>
+                  <option value="Critical / Safety">Critical / Safety</option>
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
                 </select>
-
                 <select
-                  value={mapStatus}
+                  value={fRisk}
                   onChange={(e) => {
-                    setMapStatus(e.target.value);
-                    setFocusCoords(null);
+                    setFRisk(e.target.value);
+                    setPage(1);
                   }}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                  className="px-2.5 py-2 bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
                 >
-                  <option value="ALL">All Statuses</option>
-                  <option value="AI Classified">AI Classified</option>
-                  <option value="Assigned to Office">Assigned to Office</option>
-                  <option value="Under Investigation">Under Investigation</option>
-                  <option value="Technician Assigned">Technician Assigned</option>
-                  <option value="Resolved">Resolved</option>
+                  <option value="ALL">All Deadline Risks</option>
+                  <option value="Critical / Safety Priority">Critical / Safety</option>
+                  <option value="High Risk">High Risk</option>
+                  <option value="Medium Risk">Medium Risk</option>
+                  <option value="Low Risk">Low Risk</option>
+                  <option value="OVERDUE">Overdue</option>
                 </select>
               </div>
-            </div>
 
-            {/* Legend */}
-            <div className="flex flex-wrap items-center gap-4 text-xs bg-white px-4 py-2.5 rounded-xl border border-slate-200">
-              <span className="font-bold text-slate-700 uppercase text-[11px]">Map Legend:</span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-red-600 inline-block" />
-                <strong>Red:</strong> Critical Safety Complaints
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-orange-600 inline-block" />
-                <strong>Orange:</strong> High-Risk / Overdue Complaints
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-yellow-500 inline-block" />
-                <strong>Yellow:</strong> Pending / Active Complaints
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-emerald-600 inline-block" />
-                <strong>Green:</strong> Resolved Complaints
-              </span>
-            </div>
-
-            <div className="grid lg:grid-cols-4 gap-5">
-              <div className="lg:col-span-3">
-                <ProviderGisMap
-                  markers={mapMarkers}
-                  clusters={mapClusters}
-                  onSelectTicket={(tId) => setActiveTicketId(tId)}
-                  focusCoords={focusCoords}
-                />
+              {/* Clean Data Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b-2 border-[#EFE9DC] text-[#242824]/55 uppercase text-[11px]">
+                      <th className="py-3 pr-3">Complaint ID</th>
+                      <th className="py-3 pr-3">Category</th>
+                      <th className="py-3 pr-3">Problem Location</th>
+                      <th className="py-3 pr-3">
+                        <button
+                          onClick={() => toggleSort('registered_at')}
+                          className="inline-flex items-center gap-1 font-bold uppercase cursor-pointer"
+                        >
+                          Registered <ArrowUpDown className="w-3 h-3" />
+                        </button>
+                      </th>
+                      <th className="py-3 pr-3">
+                        <button
+                          onClick={() => toggleSort('priority')}
+                          className="inline-flex items-center gap-1 font-bold uppercase cursor-pointer"
+                        >
+                          Priority <ArrowUpDown className="w-3 h-3" />
+                        </button>
+                      </th>
+                      <th className="py-3 pr-3">Assigned Office</th>
+                      <th className="py-3 pr-3">
+                        <button
+                          onClick={() => toggleSort('official_sla_hours')}
+                          className="inline-flex items-center gap-1 font-bold uppercase cursor-pointer"
+                        >
+                          Est / SLA <ArrowUpDown className="w-3 h-3" />
+                        </button>
+                      </th>
+                      <th className="py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFE9DC]">
+                    {loadingTable ? (
+                      <tr>
+                        <td colSpan={8} className="py-10 text-center text-[#242824]/50">
+                          Loading complaints...
+                        </td>
+                      </tr>
+                    ) : pagedComplaints.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-10 text-center text-[#242824]/50">
+                          No complaints match these filters.
+                        </td>
+                      </tr>
+                    ) : (
+                      pagedComplaints.map((c) => (
+                        <tr
+                          key={c.ticket_id}
+                          onClick={() => setActiveTicketId(c.ticket_id)}
+                          className="hover:bg-[#F8F5ED] cursor-pointer transition"
+                        >
+                          <td className="py-3 pr-3 font-mono font-bold text-[#174C3C] whitespace-nowrap">
+                            {c.ticket_id}
+                          </td>
+                          <td className="py-3 pr-3 font-semibold">{c.final_category}</td>
+                          <td className="py-3 pr-3 text-[#242824]/75 max-w-[200px] truncate">
+                            {c.problem_division} · {c.problem_address}
+                          </td>
+                          <td className="py-3 pr-3 text-[#242824]/60 whitespace-nowrap">
+                            {formatDateTime(c.registered_at)}
+                          </td>
+                          <td className="py-3 pr-3 font-semibold whitespace-nowrap">{c.priority}</td>
+                          <td className="py-3 pr-3 text-[#242824]/75 max-w-[160px] truncate">
+                            {c.assigned_office_name || 'Unassigned'}
+                          </td>
+                          <td className="py-3 pr-3 font-mono whitespace-nowrap">
+                            ~{c.predicted_resolution_hours}h / <strong>{c.official_sla_hours}h</strong>
+                          </td>
+                          <td className="py-3 whitespace-nowrap">{renderStatusPill(c)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
 
-              {/* Recurring Geographical Problem Clusters Panel */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 h-fit">
-                <div className="text-xs font-extrabold uppercase text-slate-800 flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4 text-orange-600" />
-                  <span>Active Spatial Fault Clusters ({mapClusters.length})</span>
+              {/* Pagination */}
+              <div className="flex justify-between items-center pt-2 text-xs text-[#242824]/65">
+                <span>
+                  Page {page} of {totalPages}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg bg-[#EFE9DC] disabled:opacity-40 font-semibold cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    disabled={page >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-3 py-1.5 rounded-lg bg-[#174C3C] text-[#F8F5ED] disabled:opacity-40 font-semibold cursor-pointer"
+                  >
+                    Next
+                  </button>
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  Areas with &ge;2 active complaints within a 1.8 km feeder radius.
-                </p>
+              </div>
+            </div>
+          )}
 
-                {mapClusters.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-slate-50 text-xs text-slate-500 text-center">
-                    No active spatial outage clusters detected for current filter.
+          {/* ========================================================= */}
+          {/* 4. GEOGRAPHICAL MAP & CLUSTERING PAGES                    */}
+          {/* ========================================================= */}
+          {(section === 'geo-map' || section === 'geo-clusters') && (
+            <div className="space-y-5 animate-fade-up">
+              <div className="bg-white rounded-3xl border border-[#EFE9DC] p-5 flex flex-wrap justify-between items-center gap-3">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#239B75]">
+                    Geographical Intelligence
+                  </span>
+                  <h1 className="heading-editorial text-3xl text-[#174C3C] mt-0.5">
+                    {section === 'geo-clusters'
+                      ? 'Spatial Fault Clustering & Outage Hotspots'
+                      : 'Interactive Complaint Fault Map'}
+                  </h1>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  <select
+                    value={mapDivision}
+                    onChange={(e) => setMapDivision(e.target.value)}
+                    className="px-3 py-1.5 bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl font-semibold"
+                  >
+                    <option value="ALL">All Divisions</option>
+                    <option value="Bhubaneswar Central">Bhubaneswar Central</option>
+                    <option value="Cuttack City">Cuttack City</option>
+                    <option value="Khordha Rural">Khordha Rural</option>
+                    <option value="Puri Coastal">Puri Coastal</option>
+                  </select>
+                  <select
+                    value={mapCategory}
+                    onChange={(e) => setMapCategory(e.target.value)}
+                    className="px-3 py-1.5 bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                  >
+                    <option value="ALL">All Categories</option>
+                    {REGULATORY_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={mapStatus}
+                    onChange={(e) => setMapStatus(e.target.value)}
+                    className="px-3 py-1.5 bg-[#F8F5ED] border border-[#EFE9DC] rounded-xl"
+                  >
+                    <option value="ALL">All Statuses</option>
+                    <option value="AI Classified">AI Classified</option>
+                    <option value="Assigned to Office">Assigned to Office</option>
+                    <option value="Under Investigation">Under Investigation</option>
+                    <option value="Technician Assigned">Technician Assigned</option>
+                    <option value="Resolved">Resolved</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid lg:grid-cols-4 gap-5">
+                <div className="lg:col-span-3">
+                  <ProviderGisMap
+                    markers={mapMarkers}
+                    clusters={mapClusters}
+                    onSelectTicket={(tid) => setActiveTicketId(tid)}
+                    focusCoords={focusCoords}
+                  />
+                </div>
+                <div className="bg-white rounded-3xl border border-[#EFE9DC] p-4 space-y-3 h-fit">
+                  <div className="text-xs font-extrabold uppercase text-[#174C3C]">
+                    Detected Clusters ({mapClusters.length})
                   </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {mapClusters.map((cls) => (
+                  {mapClusters.length === 0 ? (
+                    <p className="text-xs text-[#242824]/60">No spatial clusters detected.</p>
+                  ) : (
+                    mapClusters.map((cls) => (
                       <div
                         key={cls.cluster_id}
-                        className={`p-3 rounded-xl border text-xs ${
-                          cls.has_safety_hazard
-                            ? 'bg-red-50 border-red-300'
-                            : 'bg-orange-50/70 border-orange-300'
-                        }`}
+                        className="p-3 rounded-2xl bg-[#F8F5ED] border border-[#C96F50]/40 text-xs space-y-1.5"
                       >
-                        <div className="flex justify-between items-center font-bold text-slate-900">
-                          <span>
-                            {cls.cluster_id} · {cls.area}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px]">
-                            {cls.complaint_count} faults
-                          </span>
+                        <div className="flex justify-between font-bold text-[#174C3C]">
+                          <span>{cls.area}</span>
+                          <span className="text-[#C96F50]">{cls.complaint_count} faults</span>
                         </div>
-                        <div className="text-slate-700 font-medium mt-1">
-                          Dominant: {cls.dominant_category}
-                        </div>
-                        <div className="flex flex-wrap gap-1 mt-2">
-                          {cls.ticket_ids.map((tid) => (
-                            <button
-                              key={tid}
-                              onClick={() => setActiveTicketId(tid)}
-                              className="px-2 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px] font-bold hover:bg-slate-900 hover:text-white cursor-pointer"
-                            >
-                              {tid}
-                            </button>
-                          ))}
-                        </div>
+                        <div className="text-[#242824]/75">{cls.dominant_category}</div>
                         <button
                           onClick={() =>
                             setFocusCoords({ lat: cls.center_lat, lng: cls.center_lng })
                           }
-                          className="mt-2 text-[11px] font-bold text-blue-800 hover:underline cursor-pointer"
+                          className="text-[11px] font-bold text-[#174C3C] hover:underline cursor-pointer"
                         >
-                          Focus Map on Cluster Hotspot →
+                          Focus Hotspot on Map →
                         </button>
                       </div>
-                    ))}
-                  </div>
-                )}
+                    ))
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* ========================================================= */}
-        {/* TAB 4: CONFIGURABLE OFFICIAL REGULATORY SLA RULES         */}
-        {/* ========================================================= */}
-        {tab === 'rules' && (
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <div className="flex flex-wrap justify-between items-center gap-3">
-              <div>
-                <h1 className="text-lg font-extrabold text-slate-900">
-                  Official Regulatory Response-Time Deadlines (Configurable SLA Rules)
-                </h1>
-                <p className="text-xs text-slate-500">
-                  Defines the legally mandated response-time deadlines for each regulatory category (strictly separate from AI/baseline estimated durations).
-                </p>
-              </div>
-              {employee?.role !== 'admin' && (
-                <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-semibold">
-                  Read-Only (Administrator role required to modify SLA deadlines)
-                </span>
-              )}
-            </div>
+          {/* ========================================================= */}
+          {/* 5. DEDICATED AI INTELLIGENCE & ADMINISTRATION PAGES       */}
+          {/* ========================================================= */}
+          {isIntelligenceOrAdmin && (
+            <ProviderIntelligenceViews
+              section={section}
+              complaints={complaints}
+              metadata={metadata}
+              dashData={dashData}
+              healthInfo={healthInfo}
+              employee={employee}
+              editingRules={editingRules}
+              setEditingRules={setEditingRules}
+              ruleSaveMsg={ruleSaveMsg}
+              onSaveRule={handleSaveRule}
+              onOpenTicket={(tid) => setActiveTicketId(tid)}
+            />
+          )}
+        </main>
+      </div>
 
-            {ruleSaveMsg && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>{ruleSaveMsg}</span>
-              </div>
-            )}
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b-2 border-slate-200 text-slate-500 uppercase">
-                    <th className="py-2.5 pr-3">Regulatory Category</th>
-                    <th className="py-2.5 pr-3">Default Responsible Team</th>
-                    <th className="py-2.5 pr-3">Urban SLA (Hours)</th>
-                    <th className="py-2.5 pr-3">Rural SLA (Hours)</th>
-                    <th className="py-2.5 pr-3">Regulatory Reference</th>
-                    {employee?.role === 'admin' && <th className="py-2.5">Action</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {Object.values(editingRules).map((r: any) => (
-                    <tr key={r.id}>
-                      <td className="py-3 pr-3 font-bold text-slate-900">
-                        {r.category_name}
-                      </td>
-                      <td className="py-3 pr-3">
-                        {employee?.role === 'admin' ? (
-                          <input
-                            type="text"
-                            value={r.default_department}
-                            onChange={(e) =>
-                              setEditingRules({
-                                ...editingRules,
-                                [r.id]: { ...r, default_department: e.target.value },
-                              })
-                            }
-                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                          />
-                        ) : (
-                          r.default_department
-                        )}
-                      </td>
-                      <td className="py-3 pr-3 w-32">
-                        {employee?.role === 'admin' ? (
-                          <input
-                            type="number"
-                            step="0.5"
-                            min="0.5"
-                            value={r.sla_hours_urban}
-                            onChange={(e) =>
-                              setEditingRules({
-                                ...editingRules,
-                                [r.id]: { ...r, sla_hours_urban: e.target.value },
-                              })
-                            }
-                            className="w-24 px-2.5 py-1.5 border border-slate-300 rounded-lg font-mono font-bold"
-                          />
-                        ) : (
-                          <span className="font-mono font-bold">{r.sla_hours_urban}h</span>
-                        )}
-                      </td>
-                      <td className="py-3 pr-3 w-32">
-                        {employee?.role === 'admin' ? (
-                          <input
-                            type="number"
-                            step="0.5"
-                            min="0.5"
-                            value={r.sla_hours_rural}
-                            onChange={(e) =>
-                              setEditingRules({
-                                ...editingRules,
-                                [r.id]: { ...r, sla_hours_rural: e.target.value },
-                              })
-                            }
-                            className="w-24 px-2.5 py-1.5 border border-slate-300 rounded-lg font-mono font-bold"
-                          />
-                        ) : (
-                          <span className="font-mono font-bold">{r.sla_hours_rural}h</span>
-                        )}
-                      </td>
-                      <td className="py-3 pr-3 text-slate-600">
-                        {employee?.role === 'admin' ? (
-                          <input
-                            type="text"
-                            value={r.regulatory_reference}
-                            onChange={(e) =>
-                              setEditingRules({
-                                ...editingRules,
-                                [r.id]: { ...r, regulatory_reference: e.target.value },
-                              })
-                            }
-                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                          />
-                        ) : (
-                          r.regulatory_reference
-                        )}
-                      </td>
-                      {employee?.role === 'admin' && (
-                        <td className="py-3">
-                          <button
-                            onClick={() => handleSaveRule(r.id)}
-                            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 font-bold cursor-pointer"
-                          >
-                            Save Rule
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {/* Complaint Command Workspace Modal */}
       {activeTicketId && (
         <ComplaintDetailModal
           ticketId={activeTicketId}

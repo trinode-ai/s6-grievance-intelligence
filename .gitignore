@@ -3,6 +3,7 @@
 *.csv
 *.pkl
 *.joblib
+*.cbm
 *.pt
 *.pth
 *.h5

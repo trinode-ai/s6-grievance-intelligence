@@ -20,6 +20,7 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+from backend.ai_engine import prism_v2_adapter
 from backend.auth import get_bearer_payload
 from backend.database import UPLOAD_DIR, get_db, init_db
 from backend.routes_auth import auth_bp
@@ -49,7 +50,14 @@ init_db()
 
 @app.route("/api/health")
 def api_health():
-    return jsonify({"status": "ok", "service": "ecms-grievance-portal"})
+    return jsonify({
+        "status": "ok",
+        "service": "ecms-grievance-portal",
+        "trained_model_loaded": prism_v2_adapter.is_loaded,
+        "model_mode": "prism_v2_trained" if prism_v2_adapter.is_loaded else "onprem_nlp_baseline",
+        "bundle_path": prism_v2_adapter.bundle_path if prism_v2_adapter.is_loaded else None,
+        "val_metrics": (prism_v2_adapter.bundle or {}).get("val_metrics") if prism_v2_adapter.is_loaded else None,
+    })
 
 
 @app.route("/api/uploads/<path:filename>")

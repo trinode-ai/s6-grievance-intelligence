@@ -9,16 +9,31 @@ Modules:
 from __future__ import annotations
 
 import math
+import os
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 
 try:
+    import joblib
     import numpy as np
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression
     HAS_SKLEARN = True
 except ImportError:
     HAS_SKLEARN = False
+
+try:
+    import pandas as pd
+    HAS_PANDAS = True
+except ImportError:
+    HAS_PANDAS = False
+
+try:
+    from catboost import CatBoostClassifier
+    HAS_CATBOOST = True
+except ImportError:
+    HAS_CATBOOST = False
 
 
 REGULATORY_CATEGORIES: list[str] = [
@@ -457,6 +472,194 @@ class ResolutionAndRiskEstimator:
         }
 
 
+def map_raw_type_to_regulatory(raw_type: str) -> str:
+    """Map raw DISCOM dataset complaint_type labels to the 9 official regulatory categories."""
+    s = (raw_type or "").lower()
+    if any(k in s for k in ("voltage", "fluctuat", "dim", "phase")):
+        return "Voltage-related problems"
+    if any(k in s for k in ("load shed", "curtail", "rotational")):
+        return "Load shedding"
+    if any(k in s for k in ("no power", "power", "outage", "interrupt", "fuse", "transformer", "breakdown", "emergency")):
+        return "Power interruption"
+    if "meter" in s:
+        return "Metering problems"
+    if any(k in s for k in ("bill", "tariff", "payment", "arrear")):
+        return "Billing disputes"
+    if "reconnect" in s:
+        return "Reconnection"
+    if "disconnect" in s:
+        return "Disconnection"
+    if any(k in s for k in ("new conn", "new service", "extension")):
+        return "New electricity connection"
+    return "Other electricity-related complaints"
+
+
+class TrainedPrismV2Adapter:
+    """Auto-loads exported LightGBM + CatBoost + PRISM v2 bundle when present on disk."""
+
+    def __init__(self) -> None:
+        self.is_loaded = False
+        self.bundle_path: str | None = None
+        self.bundle: dict | None = None
+        self.cb_type = None
+        self.cb_office = None
+        self.load_error: str | None = None
+        self.try_load()
+
+    def _candidate_dirs(self) -> list[Path]:
+        dirs: list[Path] = []
+        env_dir = os.getenv("ECMS_MODEL_DIR", "").strip()
+        if env_dir:
+            dirs.append(Path(env_dir))
+        app_dir = Path(__file__).resolve().parent.parent
+        dirs.append(app_dir / "instance" / "models")
+        dirs.append(Path(os.getenv("S6_OUT_DIR", r"D:\OIE\local_outputs\P6")) / "models")
+        return dirs
+
+    def try_load(self, explicit_dir: str | Path | None = None) -> bool:
+        self.is_loaded = False
+        self.bundle = None
+        self.cb_type = None
+        self.cb_office = None
+        self.load_error = None
+
+        if not (HAS_SKLEARN and HAS_PANDAS):
+            self.load_error = "pandas or joblib not installed in web runtime"
+            return False
+
+        search_dirs = [Path(explicit_dir)] if explicit_dir else self._candidate_dirs()
+        for d in search_dirs:
+            bpath = d / "prism_v2_bundle.joblib"
+            if bpath.exists():
+                try:
+                    bundle = joblib.load(bpath)
+                    self.bundle = bundle
+                    self.bundle_path = str(bpath)
+                    if HAS_CATBOOST and bundle.get("has_cb_type") and (d / "cb_type.cbm").exists():
+                        cb_t = CatBoostClassifier()
+                        cb_t.load_model(str(d / "cb_type.cbm"))
+                        self.cb_type = cb_t
+                    if HAS_CATBOOST and bundle.get("has_cb_office") and (d / "cb_office.cbm").exists():
+                        cb_o = CatBoostClassifier()
+                        cb_o.load_model(str(d / "cb_office.cbm"))
+                        self.cb_office = cb_o
+                    self.is_loaded = True
+                    return True
+                except Exception as exc:
+                    self.load_error = f"Failed loading {bpath}: {exc}"
+        return False
+
+    def predict(
+        self,
+        *,
+        registered_at: datetime,
+        source: str,
+        division: str,
+        section: str,
+        segment_rural_urban: str,
+        category_hint: str,
+        sec_15m_count: int = 1,
+        sec_1h_count: int = 1,
+        sec_day_count: int = 4,
+        subdiv_1h_count: int = 1,
+        div_day_count: int = 8,
+    ) -> dict | None:
+        if not self.is_loaded or not self.bundle:
+            return None
+
+        b = self.bundle
+        cat_cols: list[str] = b["cat_cols"]
+        hour = registered_at.hour
+        minute = registered_at.minute
+        dow = registered_at.weekday()
+        month = registered_at.month
+        is_weekend = 1 if dow in (5, 6) else 0
+        is_night = 1 if (hour >= 22 or hour <= 5) else 0
+        is_peak = 1 if (18 <= hour <= 22) else 0
+        angle = 2.0 * math.pi * (hour + minute / 60.0) / 24.0
+
+        row = {
+            "hour": np.int32(hour),
+            "minute": np.int32(minute),
+            "dow": np.int32(dow),
+            "month": np.int32(month),
+            "is_weekend": np.int32(is_weekend),
+            "is_night": np.int32(is_night),
+            "is_peak": np.int32(is_peak),
+            "sin_hour": np.float32(math.sin(angle)),
+            "cos_hour": np.float32(math.cos(angle)),
+            "source": str(source or "MISSING"),
+            "circle_name": "ODISHA_CIRCLE",
+            "division_name": str(division or "MISSING"),
+            "sub_division_name": str(division or "MISSING"),
+            "section_name": str(section or division or "MISSING"),
+            "segment_rural_urban": str(segment_rural_urban or "Urban"),
+            "category": str(category_hint or "MISSING"),
+            "src_cat": f"{source or 'MISSING'}__{category_hint or 'MISSING'}",
+            "sec_15m_count": np.float32(max(1, sec_15m_count)),
+            "sec_1h_count": np.float32(max(1, sec_1h_count)),
+            "sec_day_count": np.float32(max(1, sec_day_count)),
+            "subdiv_1h_count": np.float32(max(1, subdiv_1h_count)),
+            "div_day_count": np.float32(max(1, div_day_count)),
+            "sec_burst_ratio": np.float32(max(1, sec_1h_count) / (max(1, sec_day_count) / 24.0 + 1.0)),
+        }
+        X_raw = pd.DataFrame([row])
+        X_cb = X_raw.copy()
+        for c in cat_cols:
+            X_cb[c] = X_cb[c].astype(object)
+
+        def _prep_lgb(cat_map: dict[str, list]) -> pd.DataFrame:
+            Xl = X_raw.copy()
+            for c in cat_cols:
+                Xl[c] = pd.Categorical(Xl[c], categories=cat_map.get(c, []))
+            return Xl
+
+        # 1. Complaint Type Ensemble
+        t_classes = np.array(b["t_classes"])
+        t_mults = np.array(b["t_mults"], dtype="float64")
+        t_probs = b["lgb_type"].predict_proba(_prep_lgb(b["t_cat_categories"]))
+        if self.cb_type is not None:
+            cb_p = self.cb_type.predict_proba(X_cb)
+            cb_map = {c: i for i, c in enumerate(b["cb_type_classes"])}
+            t_probs = 0.5 * t_probs + 0.5 * np.column_stack([cb_p[:, cb_map[c]] for c in t_classes])
+
+        t_probs_1d = t_probs[0]
+        raw_type_pred = str(t_classes[int(np.argmax(t_probs_1d * t_mults))])
+        max_conf = float(np.max(t_probs_1d))
+        tau = float(b.get("tau", 0.85))
+        prism_auto_routed = (max_conf >= tau) and (raw_type_pred != "Emergency")
+
+        # 2. Office Ensemble
+        o_classes = np.array(b["o_classes"])
+        o_mults = np.array(b["o_mults"], dtype="float64")
+        o_probs = b["lgb_office"].predict_proba(_prep_lgb(b["o_cat_categories"]))
+        if self.cb_office is not None:
+            cb_op = self.cb_office.predict_proba(X_cb)
+            cb_omap = {c: i for i, c in enumerate(b["cb_office_classes"])}
+            o_probs = 0.5 * o_probs + 0.5 * np.column_stack([cb_op[:, cb_omap[c]] for c in o_classes])
+        raw_office_pred = str(o_classes[int(np.argmax(o_probs[0] * o_mults))])
+
+        # 3. Log1p Resolution Hours Regressor
+        X_reg = _prep_lgb(b["reg_cat_categories"])
+        for i in range(len(t_classes)):
+            X_reg[f"p_{i}"] = np.float32(t_probs_1d[i])
+        pred_hours = float(np.clip(np.expm1(b["reg_hours"].predict(X_reg)[0]), 0.1, 720.0))
+
+        return {
+            "raw_model_type": raw_type_pred,
+            "regulatory_category": map_raw_type_to_regulatory(raw_type_pred),
+            "confidence_score": round(max_conf, 4),
+            "prism_tau": tau,
+            "prism_auto_routed": prism_auto_routed,
+            "model_emergency_flag": raw_type_pred == "Emergency",
+            "raw_model_office": raw_office_pred,
+            "predicted_resolution_hours": round(pred_hours, 1),
+            "val_metrics": b.get("val_metrics", {}),
+            "model_label": f"Trained PRISM v2 LightGBM{' + CatBoost' if self.cb_type is not None else ''} Bundle",
+        }
+
+
 classifier_singleton = ComplaintClassifier()
 router_singleton = IntelligentRouter()
 estimator_singleton = ResolutionAndRiskEstimator()
+prism_v2_adapter = TrainedPrismV2Adapter()

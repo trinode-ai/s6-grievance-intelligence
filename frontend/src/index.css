@@ -1,8 +1,94 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
-/* Ensure Leaflet panes sit neatly below modal overlays */
+:root {
+  --forest: #174C3C;
+  --forest-dark: #10382C;
+  --emerald: #239B75;
+  --ivory: #F8F5ED;
+  --cream: #EFE9DC;
+  --terracotta: #C96F50;
+  --gold: #D6AD60;
+  --charcoal: #242824;
+  --sage: #DCE8DA;
+  --burgundy: #783D4B;
+}
+
+body {
+  font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  background-color: var(--ivory);
+  color: var(--charcoal);
+}
+
+.font-serif-editorial {
+  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+}
+
+.heading-editorial {
+  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  font-weight: 700;
+  font-style: italic;
+  letter-spacing: -0.015em;
+}
+
+/* Ensure Leaflet panes sit neatly below modals & drawers */
 .leaflet-container {
-  font-family: inherit;
+  font-family: 'DM Sans', system-ui, sans-serif;
   z-index: 10;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes energyFlow {
+  0% {
+    stroke-dashoffset: 320;
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.45;
+  }
+}
+
+@keyframes softFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-energy-line {
+  stroke-dasharray: 160;
+  animation: energyFlow 6s ease-in-out infinite;
+}
+
+.animate-soft-float {
+  animation: softFloat 5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-energy-line,
+  .animate-soft-float {
+    animation: none !important;
+    transition: none !important;
+  }
 }

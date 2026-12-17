@@ -14,6 +14,7 @@ from .ai_engine import (
     REGULATORY_CATEGORIES,
     classifier_singleton,
     estimator_singleton,
+    prism_v2_adapter,
     router_singleton,
 )
 from .auth import require_consumer
@@ -219,13 +220,60 @@ def register_complaint():
         now_dt = datetime.now()
         reg_iso = now_dt.isoformat(timespec="seconds")
 
-        # 1. AI Module 1: Classification + Safety Hazard Gate
+        # 1. AI Module 1: Classification + Safety Hazard Gate (+ Trained PRISM v2 Bundle if present)
         cls_res = classifier_singleton.classify(
             description=description,
             user_selected_category=user_selected_category,
             consumer_category=consumer_category,
             channel="Consumer Web Portal",
         )
+
+        # Query live section/division volume counts for PRISM v2 burst features
+        trained_res = None
+        if prism_v2_adapter.is_loaded:
+            sec_1h_cnt = int(conn.execute("""
+                SELECT COUNT(*) FROM complaints
+                WHERE problem_area = ? AND datetime(registered_at) >= datetime(?, '-1 hour')
+            """, (problem_area or problem_division, reg_iso)).fetchone()[0]) + 1
+            sec_day_cnt = int(conn.execute("""
+                SELECT COUNT(*) FROM complaints
+                WHERE problem_area = ? AND datetime(registered_at) >= datetime(?, '-1 day')
+            """, (problem_area or problem_division, reg_iso)).fetchone()[0]) + 1
+            div_day_cnt = int(conn.execute("""
+                SELECT COUNT(*) FROM complaints
+                WHERE problem_division = ? AND datetime(registered_at) >= datetime(?, '-1 day')
+            """, (problem_division, reg_iso)).fetchone()[0]) + 1
+
+            trained_res = prism_v2_adapter.predict(
+                registered_at=now_dt,
+                source="Consumer Web Portal",
+                division=problem_division,
+                section=problem_area or problem_division,
+                segment_rural_urban=segment_rural_urban,
+                category_hint=user_selected_category or cls_res["effective_category"],
+                sec_15m_count=min(sec_1h_cnt, 1),
+                sec_1h_count=sec_1h_cnt,
+                sec_day_count=sec_day_cnt,
+                subdiv_1h_count=sec_1h_cnt,
+                div_day_count=div_day_cnt,
+            )
+            if trained_res:
+                # Preserve Dedicated Safety Hazard Gate; enrich with trained model signals
+                if trained_res["model_emergency_flag"]:
+                    cls_res["is_safety_critical"] = True
+                    if "PRISM v2 Emergency Classifier Alert" not in cls_res["safety_hazards"]:
+                        cls_res["safety_hazards"].append("PRISM v2 Emergency Classifier Alert")
+                cls_res["model_label"] = trained_res["model_label"]
+                cls_res["confidence_score"] = trained_res["confidence_score"]
+                cls_res["needs_manual_verification"] = (
+                    not trained_res["prism_auto_routed"]
+                ) or cls_res["is_safety_critical"]
+                cls_res["explanation_text"] = (
+                    f"{trained_res['model_label']}: raw_type='{trained_res['raw_model_type']}', "
+                    f"raw_office='{trained_res['raw_model_office']}', "
+                    f"PRISM tau={trained_res['prism_tau']:.2f} | " + cls_res["explanation_text"]
+                )
+
         final_cat = cls_res["effective_category"]
 
         # 2. Fetch configurable Regulatory SLA & Office active workloads
@@ -285,6 +333,15 @@ def register_complaint():
             historical_sample_count=hist_cnt,
             now=now_dt,
         )
+
+        # If trained PRISM v2 log1p regressor is loaded, use its predicted resolution hours!
+        if trained_res and trained_res.get("predicted_resolution_hours"):
+            from datetime import timedelta
+            t_hrs = float(trained_res["predicted_resolution_hours"])
+            est_res["estimated_hours"] = t_hrs
+            est_res["predicted_resolution_at"] = (now_dt + timedelta(hours=t_hrs)).isoformat(timespec="seconds")
+            est_res["deadline_diff_hours"] = round(official_sla_hours - t_hrs, 1)
+            est_res["estimate_basis"] = f"{trained_res['model_label']} (log1p LGBMRegressor)"
 
         # When uncertain/ambiguous or safety-critical, keep at 'AI Classified' flagged for immediate human verification;
         # otherwise auto-advance to 'Assigned to Office'

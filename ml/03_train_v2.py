@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+import joblib
 import lightgbm as lgb
 from sklearn.metrics import accuracy_score, f1_score, mean_absolute_error, recall_score
 
@@ -107,6 +108,13 @@ def train_unweighted_ensemble(
     cb_clf = None
     if HAS_CATBOOST:
         print(f"[{name}] Training CatBoost GPU (calibrated unweighted)...")
+        X_tr_cb = X_train.copy()
+        X_va_cb = X_val.copy()
+        for c in CAT_COLS:
+            X_tr_cb[c] = X_tr_cb[c].astype(object)
+            X_va_cb[c] = X_va_cb[c].astype(object)
+        y_tr_cb = np.asarray(y_train, dtype=object)
+        y_va_cb = np.asarray(y_val, dtype=object)
         cb_clf = CatBoostClassifier(
             loss_function="MultiClass",
             iterations=1000,
@@ -117,14 +125,14 @@ def train_unweighted_ensemble(
             verbose=250,
         )
         cb_clf.fit(
-            X_train,
-            y_train,
+            X_tr_cb,
+            y_tr_cb,
             cat_features=CAT_COLS,
             sample_weight=sample_weight,
-            eval_set=(X_val, y_val),
+            eval_set=(X_va_cb, y_va_cb),
             early_stopping_rounds=60,
         )
-        cb_p = cb_clf.predict_proba(X_val)
+        cb_p = cb_clf.predict_proba(X_va_cb)
         cb_map = {c: i for i, c in enumerate(cb_clf.classes_)}
         probs_val = 0.5 * probs_val + 0.5 * np.column_stack([cb_p[:, cb_map[c]] for c in classes])
 
@@ -134,12 +142,20 @@ def train_unweighted_ensemble(
             Xl[c] = pd.Categorical(Xl[c], categories=X_tr_l[c].cat.categories)
         p = lgb_clf.predict_proba(Xl)
         if cb_clf is not None:
-            cp = cb_clf.predict_proba(X)
+            Xcb = X.copy()
+            for c in CAT_COLS:
+                Xcb[c] = Xcb[c].astype(object)
+            cp = cb_clf.predict_proba(Xcb)
             cb_map = {c: i for i, c in enumerate(cb_clf.classes_)}
             p = 0.5 * p + 0.5 * np.column_stack([cp[:, cb_map[c]] for c in classes])
         return p
 
-    return classes, probs_val, predict_proba_fn
+    cat_categories = {c: list(X_tr_l[c].cat.categories) for c in CAT_COLS}
+    return classes, probs_val, predict_proba_fn, {
+        "lgb_clf": lgb_clf,
+        "cb_clf": cb_clf,
+        "cat_categories": cat_categories,
+    }
 
 
 def tune_class_multipliers(probs: np.ndarray, y_true: np.ndarray, classes: np.ndarray, emg_weight: float = 0.25) -> np.ndarray:
@@ -214,7 +230,7 @@ def main() -> None:
     # 1. Complaint Type (Fit on Apr-Oct, calibrate multipliers/tau on Nov, evaluate untouched on Val Dec-Jan)
     y_type_tr = train["complaint_type"].astype(str).values
     y_type_va = val["complaint_type"].astype(str).values
-    t_classes, t_probs_calib, t_pred_fn = train_unweighted_ensemble(
+    t_classes, t_probs_calib, t_pred_fn, t_artifacts = train_unweighted_ensemble(
         X_train.loc[fit_mask], y_type_tr[fit_mask],
         X_train.loc[calib_mask], y_type_tr[calib_mask],
         recency_w[fit_mask], "ComplaintType",
@@ -237,7 +253,7 @@ def main() -> None:
     # 2. Office Classifier (Calibrated on Nov, evaluated untouched on Val)
     y_off_tr = train["office_that_resolved_it"].astype(str).values
     y_off_va = val["office_that_resolved_it"].astype(str).values
-    o_classes, o_probs_calib, o_pred_fn = train_unweighted_ensemble(
+    o_classes, o_probs_calib, o_pred_fn, o_artifacts = train_unweighted_ensemble(
         X_train.loc[fit_mask], y_off_tr[fit_mask],
         X_train.loc[calib_mask], y_off_tr[calib_mask],
         recency_w[fit_mask], "Office",
@@ -245,7 +261,9 @@ def main() -> None:
     o_mults = tune_class_multipliers(o_probs_calib, y_off_tr[calib_mask], o_classes, emg_weight=0.0)
     o_probs_val = o_pred_fn(X_val)
     off_pred_val = o_classes[(o_probs_val * o_mults).argmax(axis=1)]
-    print(f"[Val Office v2]        Macro-F1={f1_score(y_off_va, off_pred_val, average='macro'):.4f} | Acc={accuracy_score(y_off_va, off_pred_val):.4f}")
+    off_mf1 = f1_score(y_off_va, off_pred_val, average="macro")
+    off_acc = accuracy_score(y_off_va, off_pred_val)
+    print(f"[Val Office v2]        Macro-F1={off_mf1:.4f} | Acc={off_acc:.4f}")
 
     # 3. Resolution Hours Regressor (log1p + complaint-type probability meta-features)
     y_hrs_tr = compute_resolution_hours(train)
@@ -273,7 +291,50 @@ def main() -> None:
     reg = lgb.LGBMRegressor(objective="regression_l1", n_estimators=600, learning_rate=0.05, num_leaves=63, n_jobs=-1, random_state=42)
     reg.fit(X_tr_r, np.log1p(y_hrs_tr), eval_set=[(X_va_r, np.log1p(y_hrs_va))], callbacks=[lgb.early_stopping(40, verbose=False)])
     hrs_pred_val = np.clip(np.expm1(reg.predict(X_va_r)), 0.1, 720.0)
-    print(f"[Val ResHours v2]      MAE={mean_absolute_error(y_hrs_va, hrs_pred_val):.2f} hours")
+    hrs_mae = mean_absolute_error(y_hrs_va, hrs_pred_val)
+    print(f"[Val ResHours v2]      MAE={hrs_mae:.2f} hours")
+
+    # Save trained PRISM v2 model bundle for live web inference (outside git)
+    model_dir = OUT_DIR / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    has_cb_type = t_artifacts["cb_clf"] is not None
+    has_cb_office = o_artifacts["cb_clf"] is not None
+    if has_cb_type:
+        t_artifacts["cb_clf"].save_model(str(model_dir / "cb_type.cbm"))
+    if has_cb_office:
+        o_artifacts["cb_clf"].save_model(str(model_dir / "cb_office.cbm"))
+
+    bundle = {
+        "cat_cols": CAT_COLS,
+        "lgb_type": t_artifacts["lgb_clf"],
+        "t_classes": list(t_classes),
+        "t_mults": t_mults.tolist(),
+        "t_cat_categories": t_artifacts["cat_categories"],
+        "has_cb_type": has_cb_type,
+        "cb_type_classes": list(t_artifacts["cb_clf"].classes_) if has_cb_type else [],
+        "tau": float(tau),
+        "lgb_office": o_artifacts["lgb_clf"],
+        "o_classes": list(o_classes),
+        "o_mults": o_mults.tolist(),
+        "o_cat_categories": o_artifacts["cat_categories"],
+        "has_cb_office": has_cb_office,
+        "cb_office_classes": list(o_artifacts["cb_clf"].classes_) if has_cb_office else [],
+        "reg_hours": reg,
+        "reg_cat_categories": {c: list(X_tr_r[c].cat.categories) for c in CAT_COLS},
+        "val_metrics": {
+            "complaint_macro_f1": round(float(type_mf1), 4),
+            "emergency_recall": round(float(emg_rec), 4),
+            "office_macro_f1": round(float(off_mf1), 4),
+            "office_accuracy": round(float(off_acc), 4),
+            "prism_tau": round(float(tau), 4),
+            "prism_auto_rate": round(float(auto_rate), 4),
+            "prism_auto_acc": round(float(auto_acc), 4),
+            "resolution_mae_hours": round(float(hrs_mae), 2),
+        },
+    }
+    bundle_path = model_dir / "prism_v2_bundle.joblib"
+    joblib.dump(bundle, bundle_path)
+    print(f"Saved trained PRISM v2 web model bundle to {model_dir}")
 
     # Save Test predictions (122,466 rows)
     type_pred_test = t_classes[(t_probs_test * t_mults).argmax(axis=1)]
